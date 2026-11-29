@@ -1,0 +1,9 @@
+# Python packages needed by the code and the tutorial notebooks
+numpy
+gymnasium
+torch
+imageio
+imageio-ffmpeg
+pillow
+matplotlib
+ipython

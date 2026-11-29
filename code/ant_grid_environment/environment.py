@@ -1,55 +1,53 @@
 """AntGrid: an ant game on a grid, following the Gymnasium API.
 
-The agent controls the blue ant. It collects food (positive reward) while avoiding
-red ants, which chase it and bite it. It can bite back to stun neighbouring red ants.
+The agent controls the blue ant. Rules of one step:
+    1. The blue ant acts: it moves one cell (up, down, left, right), or attacks the
+       neighbouring cell in one direction, which kills the red ant standing there.
+    2. If it is on a food cell, it eats it: reward +1.
+    3. The red ants move (they chase the blue ant when it is close).
+    4. If a red ant is on the same cell as the blue ant, the blue ant dies: reward -1,
+       end of the episode.
+The episode also ends when all the food has been eaten, or after max_steps steps.
 
-A level is described in a text file (see levels/):
-
-    max_steps = 100            <- "key = value" parameters (optional)
-    #######                    <- then the grid, one line per row
-    #B..F.#
-    #..R..#
-    #######
-
-Grid symbols:
+Levels are produced by level generators (see level_generators.py), called at every
+reset. A level is a grid of symbols:
     #  wall
     .  empty cell
     B  start of the blue ant (mandatory, exactly one)
-    F  food (respawns on a random empty cell once eaten)
+    F  food
     R  red ant
 
-The environment receives either a level (file path or Level object) or a level
-generator (see level_generators.py), which is called at every reset.
-
-Observation: array of shape (6, height, width), one channel per feature
-    0 walls | 1 food | 2 blue ant | 3 active red ants | 4 stunned red ants
-    5 health (constant plane equal to health / maximum health)
+Observation: the last `stacked_observations` views (3 by default) of the blue ant,
+stacked, shape (3, 7, 7). A view is the square of vision_size x vision_size cells
+centred on the blue ant, with one integer code per cell:
+    -1 outside the grid | 0 empty | 1 food | 2 wall | 3 red ant
+The observation does not depend on the size of the grid, so a policy trained on one
+grid size can be used on another. Stacking several views shows where the red ants go.
 """
 
 from collections import deque
 from dataclasses import dataclass
-from pathlib import Path
 
 import gymnasium
 import numpy
 
-UP, DOWN, LEFT, RIGHT, BITE = range(5)
-ACTION_NAMES = ["up", "down", "left", "right", "bite"]
-MOVES = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
-NUMBER_OF_CHANNELS = 6
+UP, DOWN, LEFT, RIGHT, ATTACK_UP, ATTACK_DOWN, ATTACK_LEFT, ATTACK_RIGHT = range(8)
+ACTION_NAMES = ["up", "down", "left", "right", "attack up", "attack down", "attack left", "attack right"]
+DIRECTIONS = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
+MOVES = DIRECTIONS
+ATTACKS = {ATTACK_UP: UP, ATTACK_DOWN: DOWN, ATTACK_LEFT: LEFT, ATTACK_RIGHT: RIGHT}
+
+# Observation codes
+OUTSIDE_CODE, EMPTY_CODE, FOOD_CODE, WALL_CODE, RED_ANT_CODE = -1, 0, 1, 2, 3
 
 WALL, EMPTY, BLUE_ANT, FOOD, RED_ANT = "#", ".", "B", "F", "R"
 
-# Parameters accepted in level files, with their default value.
+# Level parameters, with their default value.
 DEFAULT_PARAMETERS = {
     "max_steps": 100,          # maximum length of an episode
-    "health": 10,              # health points of the blue ant
-    "extra_food": 0,           # food placed at random in addition to the F cells
     "detection_radius": 4,     # distance at which a red ant starts chasing the blue ant
     "red_ant_speed": 0.75,     # probability that a red ant moves at each step
-    "stun_duration": 3,        # number of steps a bitten red ant stays stunned
     "food_reward": 1.0,
-    "damage_penalty": 0.2,     # per health point lost
     "death_penalty": 1.0,
 }
 
@@ -62,28 +60,6 @@ class Level:
     parameters: dict
 
 
-def parse_level(text, source="level"):
-    """Build a Level from the text of a level file."""
-    parameters = dict(DEFAULT_PARAMETERS)
-    rows = []
-    for line_number, line in enumerate(text.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        if "=" in line:
-            key, value = (part.strip() for part in line.split("=", 1))
-            if key not in DEFAULT_PARAMETERS:
-                raise ValueError(f"{source}:{line_number}: unknown parameter '{key}'")
-            parameters[key] = type(DEFAULT_PARAMETERS[key])(value)
-            continue
-        unknown = set(line) - {WALL, EMPTY, BLUE_ANT, FOOD, RED_ANT}
-        if unknown:
-            raise ValueError(f"{source}:{line_number}: unknown symbol(s) {sorted(unknown)}")
-        rows.append(line)
-    check_rows(rows, source)
-    return Level(rows, parameters)
-
-
 def check_rows(rows, source="level"):
     if not rows:
         raise ValueError(f"{source}: no grid found")
@@ -94,18 +70,19 @@ def check_rows(rows, source="level"):
         raise ValueError(f"{source}: exactly one blue ant B is required (found {number_of_blue_ants})")
 
 
-def load_level(path):
-    """Read a level file and return a Level."""
-    return parse_level(Path(path).read_text(encoding="utf-8"), source=str(path))
-
-
 # =================================================================== environment
 class AntGridEnvironment(gymnasium.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 6}
 
-    def __init__(self, level, render_mode=None, **parameter_overrides):
-        """level: path of a level file, Level object, or generator (a function that takes
-        a numpy random generator and returns a Level), called at every reset."""
+    def __init__(self, level, vision_size=7, stacked_observations=3, render_mode=None, **parameter_overrides):
+        """level: a level generator (called at every reset with a numpy random generator,
+        returns a Level), or a fixed Level.
+        vision_size: side of the square seen by the blue ant (odd, the ant is at its centre).
+        stacked_observations: number of last views stacked in the observation."""
+        if vision_size % 2 == 0:
+            raise ValueError("vision_size must be odd so that the blue ant is at the centre")
+        self.vision_size = vision_size
+        self.stacked_observations = stacked_observations
         self.render_mode = render_mode
         self.parameter_overrides = parameter_overrides
         if callable(level):
@@ -113,11 +90,12 @@ class AntGridEnvironment(gymnasium.Env):
             first_level = level(numpy.random.default_rng(0))
         else:
             self.level_generator = None
-            first_level = level if isinstance(level, Level) else load_level(level)
+            first_level = level
         self._use_level(first_level)
         self.action_space = gymnasium.spaces.Discrete(len(ACTION_NAMES))
         self.observation_space = gymnasium.spaces.Box(
-            0.0, 1.0, (NUMBER_OF_CHANNELS, self.height, self.width), numpy.float32)
+            OUTSIDE_CODE, RED_ANT_CODE, (stacked_observations, vision_size, vision_size), numpy.int8)
+        self.views = deque(maxlen=stacked_observations)
 
     def _use_level(self, level):
         check_rows(level.rows)
@@ -142,84 +120,84 @@ class AntGridEnvironment(gymnasium.Env):
     def _distance(a, b):
         return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
-    def _random_empty_cell(self):
-        occupied = {self.blue_position} | set(self.food) | {red["position"] for red in self.red_ants}
-        free = [(int(r), int(c)) for r, c in zip(*numpy.nonzero(~self.walls)) if (r, c) not in occupied]
-        return free[self.np_random.integers(len(free))]
+    @staticmethod
+    def _neighbour(position, direction):
+        row_offset, column_offset = DIRECTIONS[direction]
+        return position[0] + row_offset, position[1] + column_offset
+
+    def _red_ant_positions(self):
+        return {red["position"] for red in self.red_ants}
 
     # -------------------------------------------------------------- Gymnasium
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
         if self.level_generator is not None:
-            shape = (self.height, self.width)
             self._use_level(self.level_generator(self.np_random))
-            if (self.height, self.width) != shape:
-                raise ValueError("a level generator must always produce grids of the same size")
         self.blue_position = self.blue_start
         self.food = list(self.food_start)
-        self.red_ants = [dict(position=p, heading=int(self.np_random.integers(4)), stunned=0) for p in self.red_start]
-        for _ in range(self.parameters["extra_food"]):
-            self.food.append(self._random_empty_cell())
+        self.red_ants = [dict(position=p, heading=int(self.np_random.integers(4))) for p in self.red_start]
         self.blue_heading = DOWN
-        self.health = self.parameters["health"]
         self.time_step = 0
         self.score = 0
-        self.last_action_was_bite = False
+        self.last_attack = None
+        self.dead = False
+        self.views.clear()
+        for _ in range(self.stacked_observations):
+            self.views.append(self._view())
         return self._observation(), self._information()
 
     def step(self, action):
         action = int(action)
         reward = 0.0
         self.time_step += 1
-        self.last_action_was_bite = action == BITE
+        self.last_attack = None
 
         # 1. action of the blue ant
         if action in MOVES:
             self.blue_heading = action
-            row_offset, column_offset = MOVES[action]
-            target = (self.blue_position[0] + row_offset, self.blue_position[1] + column_offset)
-            if self._inside_and_free(target) and target not in {red["position"] for red in self.red_ants}:
+            target = self._neighbour(self.blue_position, action)
+            if self._inside_and_free(target):
                 self.blue_position = target
-        else:  # bite: stun the neighbouring red ants
-            for red in self.red_ants:
-                if self._distance(red["position"], self.blue_position) == 1:
-                    red["stunned"] = self.parameters["stun_duration"]
+        else:  # attack: kill the red ant on the neighbouring cell in that direction
+            direction = ATTACKS[action]
+            self.blue_heading = direction
+            target = self._neighbour(self.blue_position, direction)
+            self.last_attack = target
+            self.red_ants = [red for red in self.red_ants if red["position"] != target]
 
         # 2. food
         if self.blue_position in self.food:
             self.food.remove(self.blue_position)
             reward += self.parameters["food_reward"]
             self.score += 1
-            self.food.append(self._random_empty_cell())
 
-        # 3. red ants: move, then bite
-        for red in self.red_ants:
-            if red["stunned"] > 0:
-                red["stunned"] -= 1
-            elif self.np_random.random() < self.parameters["red_ant_speed"]:
-                self._move_red_ant(red)
-        damage = sum(1 for red in self.red_ants
-                     if red["stunned"] == 0 and self._distance(red["position"], self.blue_position) == 1)
-        self.health -= damage
-        reward -= self.parameters["damage_penalty"] * damage
+        # 3. red ants move (unless the blue ant just walked onto one of them)
+        if self.blue_position not in self._red_ant_positions():
+            for red in self.red_ants:
+                if self.np_random.random() < self.parameters["red_ant_speed"]:
+                    self._move_red_ant(red)
 
-        terminated = self.health <= 0
-        if terminated:
+        # 4. death if a red ant touches the blue ant
+        self.dead = self.blue_position in self._red_ant_positions()
+        if self.dead:
             reward -= self.parameters["death_penalty"]
-        truncated = self.time_step >= self.parameters["max_steps"]
+
+        terminated = self.dead or not self.food
+        truncated = not terminated and self.time_step >= self.parameters["max_steps"]
+        self.views.append(self._view())
         return self._observation(), reward, terminated, truncated, self._information()
 
     def _move_red_ant(self, red):
-        blocked = {other["position"] for other in self.red_ants if other is not red} | set(self.food)
+        others = {other["position"] for other in self.red_ants if other is not red}
 
         def allowed(position):
-            return self._inside_and_free(position) and position not in blocked and position != self.blue_position
+            return self._inside_and_free(position) and position not in others
 
         distance = self._distance(red["position"], self.blue_position)
         if distance <= self.parameters["detection_radius"]:  # chase
             candidates = []
-            for heading, (row_offset, column_offset) in MOVES.items():
-                position = (red["position"][0] + row_offset, red["position"][1] + column_offset)
+            for heading in DIRECTIONS:
+                position = self._neighbour(red["position"], heading)
                 if allowed(position) and self._distance(position, self.blue_position) < distance:
                     candidates.append((heading, position))
             if candidates:
@@ -229,39 +207,52 @@ class AntGridEnvironment(gymnasium.Env):
         if self.np_random.random() < 0.15:
             red["heading"] = int(self.np_random.integers(4))
         for _ in range(8):
-            row_offset, column_offset = MOVES[red["heading"]]
-            position = (red["position"][0] + row_offset, red["position"][1] + column_offset)
+            position = self._neighbour(red["position"], red["heading"])
             if allowed(position):
                 red["position"] = position
                 return
             red["heading"] = int(self.np_random.integers(4))
 
-    def _observation(self):
-        observation = numpy.zeros((NUMBER_OF_CHANNELS, self.height, self.width), numpy.float32)
-        observation[0] = self.walls
+    def vision_window(self):
+        """(top, left) grid coordinates of the square seen by the blue ant (may lie outside the grid)."""
+        radius = self.vision_size // 2
+        return self.blue_position[0] - radius, self.blue_position[1] - radius
+
+    def _view(self):
+        """Square of vision_size x vision_size codes centred on the blue ant."""
+        codes = numpy.full((self.height, self.width), EMPTY_CODE, numpy.int8)
+        codes[self.walls] = WALL_CODE
         for position in self.food:
-            observation[1][position] = 1
-        observation[2][self.blue_position] = 1
+            codes[position] = FOOD_CODE
         for red in self.red_ants:
-            observation[4 if red["stunned"] > 0 else 3][red["position"]] = 1
-        observation[5] = self.health / self.parameters["health"]
-        return observation
+            codes[red["position"]] = RED_ANT_CODE
+        view = numpy.full((self.vision_size, self.vision_size), OUTSIDE_CODE, numpy.int8)
+        top, left = self.vision_window()
+        for row in range(self.vision_size):
+            for column in range(self.vision_size):
+                grid_row, grid_column = top + row, left + column
+                if 0 <= grid_row < self.height and 0 <= grid_column < self.width:
+                    view[row, column] = codes[grid_row, grid_column]
+        return view
+
+    def _observation(self):
+        return numpy.stack(self.views)
 
     def _information(self):
-        return dict(score=self.score, health=self.health, step=self.time_step)
+        return dict(score=self.score, step=self.time_step, dead=self.dead, food_left=len(self.food))
 
     # -------------------------------------------------------------- rendering
     def render(self, cell_size=48):
         return render_image(self, cell_size)
 
     def render_text(self):
-        """Current grid with the level-file symbols (r = stunned red ant)."""
+        """Current grid with the level symbols."""
         grid = [[WALL if wall else EMPTY for wall in row] for row in self.walls]
         for row, column in self.food:
             grid[row][column] = FOOD
-        for red in self.red_ants:
-            grid[red["position"][0]][red["position"][1]] = "r" if red["stunned"] > 0 else RED_ANT
         grid[self.blue_position[0]][self.blue_position[1]] = BLUE_ANT
+        for red in self.red_ants:
+            grid[red["position"][0]][red["position"][1]] = RED_ANT
         return "\n".join("".join(row) for row in grid)
 
 
@@ -273,8 +264,8 @@ WALL_JOINT = numpy.array([90, 66, 48])
 FOOD_COLOR = numpy.array([92, 170, 72])
 BLUE_COLOR = numpy.array([40, 90, 200])
 RED_COLOR = numpy.array([200, 50, 40])
-STUNNED_COLOR = numpy.array([215, 160, 150])
-BITE_COLOR = numpy.array([255, 230, 60])
+ATTACK_COLOR = numpy.array([255, 230, 60])
+VISION_COLOR = numpy.array([60, 120, 230])
 
 
 def _disk(image, center_row, center_column, radius, color):
@@ -284,7 +275,7 @@ def _disk(image, center_row, center_column, radius, color):
 
 def _draw_ant(image, top, left, cell_size, heading, color):
     """Stylised ant (abdomen, thorax, head, legs, antennae) facing its heading."""
-    forward_row, forward_column = MOVES.get(heading, (1, 0))
+    forward_row, forward_column = DIRECTIONS.get(heading, (1, 0))
     side_row, side_column = -forward_column, forward_row
     center_row, center_column = top + cell_size / 2, left + cell_size / 2
     scale = cell_size / 48
@@ -308,7 +299,7 @@ def _draw_ant(image, top, left, cell_size, heading, color):
 
 
 def render_image(environment, cell_size=48):
-    """RGB image of the current state."""
+    """RGB image of the current state, with the field of view of the blue ant in blue."""
     image = numpy.zeros((environment.height * cell_size, environment.width * cell_size, 3), numpy.uint8)
     for row in range(environment.height):
         for column in range(environment.width):
@@ -320,42 +311,35 @@ def render_image(environment, cell_size=48):
                 tile[:, cell_size // 2 - 2:cell_size // 2 + 2] = WALL_JOINT
             else:
                 tile[:] = SAND if (row + column) % 2 == 0 else SAND_DARK
+    # field of view of the blue ant: blue tint and blue border
+    top, left = environment.vision_window()
+    pixel_top, pixel_left = max(top, 0) * cell_size, max(left, 0) * cell_size
+    pixel_bottom = min(top + environment.vision_size, environment.height) * cell_size
+    pixel_right = min(left + environment.vision_size, environment.width) * cell_size
+    window = image[pixel_top:pixel_bottom, pixel_left:pixel_right]
+    window[:] = (0.75 * window + 0.25 * VISION_COLOR).astype(numpy.uint8)
+    border = max(2, cell_size // 16)
+    if top >= 0:
+        window[:border] = VISION_COLOR
+    if top + environment.vision_size <= environment.height:
+        window[-border:] = VISION_COLOR
+    if left >= 0:
+        window[:, :border] = VISION_COLOR
+    if left + environment.vision_size <= environment.width:
+        window[:, -border:] = VISION_COLOR
+
     for row, column in environment.food:
         for row_offset, column_offset in [(-6, -5), (4, -7), (-3, 7), (7, 5)]:
             _disk(image, row * cell_size + cell_size / 2 + row_offset * cell_size / 48,
                   column * cell_size + cell_size / 2 + column_offset * cell_size / 48, 5 * cell_size / 48, FOOD_COLOR)
-    for red in environment.red_ants:
-        row, column = red["position"]
-        _draw_ant(image, row * cell_size, column * cell_size, cell_size, red["heading"],
-                  STUNNED_COLOR if red["stunned"] > 0 else RED_COLOR)
     row, column = environment.blue_position
     _draw_ant(image, row * cell_size, column * cell_size, cell_size, environment.blue_heading, BLUE_COLOR)
-    if environment.last_action_was_bite:
-        forward_row, forward_column = MOVES[environment.blue_heading]
-        _disk(image, row * cell_size + cell_size / 2 + 20 * forward_row * cell_size / 48,
-              column * cell_size + cell_size / 2 + 20 * forward_column * cell_size / 48, 4 * cell_size / 48, BITE_COLOR)
+    for red in environment.red_ants:
+        red_row, red_column = red["position"]
+        _draw_ant(image, red_row * cell_size, red_column * cell_size, cell_size, red["heading"], RED_COLOR)
+    if environment.last_attack is not None:  # yellow mark on the attacked cell
+        attack_row, attack_column = environment.last_attack
+        if 0 <= attack_row < environment.height and 0 <= attack_column < environment.width:
+            _disk(image, attack_row * cell_size + cell_size / 2, attack_column * cell_size + cell_size / 2,
+                  9 * cell_size / 48, ATTACK_COLOR)
     return image
-
-
-# ================================================================ frame stacking
-class FrameStack(gymnasium.Wrapper):
-    """Stack the last k observations along the channels: (k * 6, height, width)."""
-
-    def __init__(self, environment, number_of_frames=4):
-        super().__init__(environment)
-        self.number_of_frames = number_of_frames
-        self.frames = deque(maxlen=number_of_frames)
-        channels, height, width = environment.observation_space.shape
-        self.observation_space = gymnasium.spaces.Box(
-            0.0, 1.0, (number_of_frames * channels, height, width), numpy.float32)
-
-    def reset(self, **arguments):
-        observation, information = self.env.reset(**arguments)
-        for _ in range(self.number_of_frames):
-            self.frames.append(observation)
-        return numpy.concatenate(self.frames), information
-
-    def step(self, action):
-        observation, reward, terminated, truncated, information = self.env.step(action)
-        self.frames.append(observation)
-        return numpy.concatenate(self.frames), reward, terminated, truncated, information

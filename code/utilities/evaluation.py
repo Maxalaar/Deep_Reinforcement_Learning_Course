@@ -1,0 +1,56 @@
+"""Statistics of a policy over many episodes."""
+import numpy
+
+from .episode import make_episode
+
+
+def evaluate_policy(environment, policy, number_of_episodes=1000):
+    """Play `number_of_episodes` episodes and return their statistics as a dictionary.
+
+    Each episode ends in one of three ways: all the food is eaten (success), the blue
+    ant dies, or the time limit is reached.
+    """
+    lengths, total_rewards, food, successes, deaths = [], [], [], [], []
+    for _ in range(number_of_episodes):
+        episode = make_episode(environment, policy)
+        lengths.append(len(episode))
+        total_rewards.append(episode.total_reward())
+        food.append(episode.information["score"])
+        successes.append(episode.information["food_left"] == 0)
+        deaths.append(episode.information["dead"])
+    lengths, total_rewards = numpy.array(lengths), numpy.array(total_rewards)
+    return {
+        "episodes": number_of_episodes,
+        "mean steps": lengths.mean(),
+        "standard deviation of steps": lengths.std(),
+        "mean total reward": total_rewards.mean(),
+        "standard deviation of total reward": total_rewards.std(),
+        "mean food eaten": numpy.mean(food),
+        "success rate (all food eaten)": numpy.mean(successes),
+        "death rate": numpy.mean(deaths),
+        "time limit rate": 1 - numpy.mean(successes) - numpy.mean(deaths),
+        "lengths": lengths,
+        "total rewards": total_rewards,
+    }
+
+
+def print_statistics(statistics):
+    """Print the scalar statistics returned by evaluate_policy."""
+    for name, value in statistics.items():
+        if numpy.ndim(value) == 0:
+            print(f"{name:36s} {value:10.3f}" if isinstance(value, float) else f"{name:36s} {value:10d}")
+
+
+def plot_statistics(statistics, title=None):
+    """Histograms of the number of steps and of the total reward of the episodes."""
+    import matplotlib.pyplot as plt
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.5))
+    axes[0].hist(statistics["lengths"], bins=25)
+    axes[0].set_xlabel("number of steps")
+    axes[0].set_ylabel("number of episodes")
+    axes[1].hist(statistics["total rewards"], bins=25)
+    axes[1].set_xlabel("total reward")
+    if title:
+        figure.suptitle(title)
+    plt.tight_layout()
+    plt.show()

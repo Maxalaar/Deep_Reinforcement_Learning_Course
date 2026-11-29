@@ -7,12 +7,21 @@ from .abstract_policy import AbstractPolicy
 
 
 class QNetwork(nn.Module):
-    """Observation (channels, height, width) -> one value per action."""
+    """Observation of integer codes -> one value per action.
 
-    def __init__(self, channels, height, width, number_of_actions):
+    The observation has shape (height, width), or (frames, height, width) with frame
+    stacking. Each code is turned into a one-hot vector (one channel per possible code)
+    before the convolutions, since codes are categories, not quantities.
+    """
+
+    def __init__(self, observation_shape, lowest_code, highest_code, number_of_actions):
         super().__init__()
+        self.lowest_code = lowest_code
+        self.number_of_codes = highest_code - lowest_code + 1
+        frames = 1 if len(observation_shape) == 2 else observation_shape[0]
+        height, width = observation_shape[-2:]
         self.layers = nn.Sequential(
-            nn.Conv2d(channels, 32, 3, padding=1), nn.ReLU(),
+            nn.Conv2d(frames * self.number_of_codes, 32, 3, padding=1), nn.ReLU(),
             nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(),
             nn.Flatten(),
             nn.Linear(64 * height * width, 256), nn.ReLU(),
@@ -20,7 +29,12 @@ class QNetwork(nn.Module):
         )
 
     def forward(self, observation):
-        return self.layers(observation)
+        if observation.dim() == 3:  # (batch, height, width) -> (batch, 1, height, width)
+            observation = observation.unsqueeze(1)
+        batch, frames, height, width = observation.shape
+        one_hot = nn.functional.one_hot(observation.long() - self.lowest_code, self.number_of_codes)
+        one_hot = one_hot.permute(0, 1, 4, 2, 3).reshape(batch, frames * self.number_of_codes, height, width)
+        return self.layers(one_hot.float())
 
 
 class QDeepPolicy(AbstractPolicy):
@@ -42,17 +56,18 @@ class QDeepPolicy(AbstractPolicy):
         self.gradient_steps = gradient_steps
         self.batch_size = batch_size
         self.random_generator = numpy.random.default_rng(seed)
-        self.network = QNetwork(*observation_space.shape, action_space.n).to(self.device)
+        self.network = QNetwork(observation_space.shape, int(observation_space.low.min()),
+                                int(observation_space.high.max()), action_space.n).to(self.device)
         self.optimizer = torch.optim.Adam(self.network.parameters(), lr=learning_rate)
         self.memory_size = memory_size
-        self.memory_observations = numpy.zeros((memory_size, *observation_space.shape), numpy.float32)
+        self.memory_observations = numpy.zeros((memory_size, *observation_space.shape), observation_space.dtype)
         self.memory_actions = numpy.zeros(memory_size, numpy.int64)
         self.memory_returns = numpy.zeros(memory_size, numpy.float32)
         self.memory_position, self.memory_count = 0, 0
 
     def values(self, observation):
         with torch.no_grad():
-            observation = torch.as_tensor(numpy.asarray(observation), dtype=torch.float32, device=self.device)
+            observation = torch.as_tensor(numpy.asarray(observation), device=self.device)
             return self.network(observation[None])[0].cpu().numpy()
 
     def act(self, observation):

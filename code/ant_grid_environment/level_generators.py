@@ -1,92 +1,55 @@
 """Level generators.
 
-A generator is a function that takes a numpy random generator and returns a Level.
-It is given to AntGridEnvironment instead of a level: it is called at every reset,
-so every episode is played on a new grid.
+A level generator is called at every reset of the environment with a numpy random
+generator, and returns a new Level. Every episode is therefore played on a new grid.
 
-    environment = AntGridEnvironment(RandomStartGenerator("levels/level_2_walls.txt"))
-    environment = AntGridEnvironment(RandomGridGenerator(height=8, width=8, number_of_red_ants=1))
+To write a new generator, inherit from LevelGenerator and implement generate:
+
+    class MyGenerator(LevelGenerator):
+        def generate(self, random_generator):
+            ...
+            return Level(rows, parameters)
+
+    environment = AntGridEnvironment(MyGenerator(...))
 """
-import numpy
+from abc import ABC, abstractmethod
 
-from .environment import (BLUE_ANT, DEFAULT_PARAMETERS, EMPTY, FOOD, MOVES, RED_ANT, WALL,
-                                    Level, load_level)
-
-
-def _free_cells(rows):
-    return [(r, c) for r, row in enumerate(rows) for c, symbol in enumerate(row) if symbol != WALL]
+from .environment import BLUE_ANT, DEFAULT_PARAMETERS, EMPTY, FOOD, Level
 
 
-def _all_free_cells_connected(rows):
-    free = set(_free_cells(rows))
-    if not free:
-        return False
-    start = next(iter(free))
-    seen, to_visit = {start}, [start]
-    while to_visit:
-        row, column = to_visit.pop()
-        for row_offset, column_offset in MOVES.values():
-            neighbour = (row + row_offset, column + column_offset)
-            if neighbour in free and neighbour not in seen:
-                seen.add(neighbour)
-                to_visit.append(neighbour)
-    return len(seen) == len(free)
+class LevelGenerator(ABC):
+    """Base class of all level generators. Extra keyword arguments are level parameters
+    (max_steps, food_reward, death_penalty, ...; see DEFAULT_PARAMETERS)."""
 
-
-class RandomStartGenerator:
-    """Keep the walls and parameters of an existing level, and draw at random the positions
-    of the blue ant, the food and the red ants, keeping their number."""
-
-    def __init__(self, level_path):
-        self.level = load_level(level_path)
-
-    def __call__(self, random_generator):
-        rows = [[WALL if symbol == WALL else EMPTY for symbol in row] for row in self.level.rows]
-        counts = {symbol: sum(row.count(symbol) for row in self.level.rows) for symbol in (BLUE_ANT, FOOD, RED_ANT)}
-        free = _free_cells(self.level.rows)
-        chosen = random_generator.choice(len(free), sum(counts.values()), replace=False)
-        positions = iter(free[index] for index in chosen)
-        for symbol, count in counts.items():
-            for _ in range(count):
-                row, column = next(positions)
-                rows[row][column] = symbol
-        return Level(["".join(row) for row in rows], dict(self.level.parameters))
-
-
-class RandomGridGenerator:
-    """Fully random grid: walls (all free cells stay connected), blue ant start,
-    food and red ants drawn at random."""
-
-    def __init__(self, height=8, width=8, number_of_walls=8, number_of_food=2, number_of_red_ants=0,
-                 minimum_red_distance=3, **parameters):
-        self.height, self.width = height, width
-        self.number_of_walls = number_of_walls
-        self.number_of_food = number_of_food
-        self.number_of_red_ants = number_of_red_ants
-        self.minimum_red_distance = minimum_red_distance
+    def __init__(self, **parameters):
         unknown = set(parameters) - set(DEFAULT_PARAMETERS)
         if unknown:
             raise ValueError(f"unknown parameters: {sorted(unknown)}")
         self.parameters = {**DEFAULT_PARAMETERS, **parameters}
 
+    @abstractmethod
+    def generate(self, random_generator):
+        """Return a new Level."""
+
     def __call__(self, random_generator):
-        while True:
-            rows = [[EMPTY] * self.width for _ in range(self.height)]
-            for index in random_generator.choice(self.height * self.width, self.number_of_walls, replace=False):
-                rows[index // self.width][index % self.width] = WALL
-            if not _all_free_cells_connected(rows):
-                continue
-            free = _free_cells(rows)
-            order = random_generator.permutation(len(free))
-            blue = free[order[0]]
-            rows[blue[0]][blue[1]] = BLUE_ANT
-            rest = [free[index] for index in order[1:]]
-            far = [p for p in rest if abs(p[0] - blue[0]) + abs(p[1] - blue[1]) >= self.minimum_red_distance]
-            if len(far) < self.number_of_red_ants:
-                continue
-            for row, column in far[:self.number_of_red_ants]:
-                rows[row][column] = RED_ANT
-            empty = [p for p in rest if rows[p[0]][p[1]] == EMPTY]
-            for row, column in empty[:self.number_of_food]:
-                rows[row][column] = FOOD
-            return Level(["".join(row) for row in rows], dict(self.parameters))
+        return self.generate(random_generator)
+
+
+class EmptyGenerator(LevelGenerator):
+    """Empty grid of size_x columns and size_y rows, with the blue ant and the food
+    (one by default) placed on different random cells."""
+
+    def __init__(self, size_x, size_y, number_of_food=1, **parameters):
+        super().__init__(**parameters)
+        if size_x * size_y < 1 + number_of_food:
+            raise ValueError("the grid is too small for the blue ant and the food")
+        self.size_x, self.size_y = size_x, size_y
+        self.number_of_food = number_of_food
+
+    def generate(self, random_generator):
+        rows = [[EMPTY] * self.size_x for _ in range(self.size_y)]
+        cells = random_generator.choice(self.size_x * self.size_y, 1 + self.number_of_food, replace=False)
+        rows[cells[0] // self.size_x][cells[0] % self.size_x] = BLUE_ANT
+        for cell in cells[1:]:
+            rows[cell // self.size_x][cell % self.size_x] = FOOD
+        return Level(["".join(row) for row in rows], dict(self.parameters))
