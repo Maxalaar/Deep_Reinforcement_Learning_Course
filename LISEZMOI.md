@@ -21,21 +21,18 @@ Commandes, depuis `code/`, avec l'environnement conda `Maxalaar_Reinforcement_Le
 - `cours/cours.typ` : fichier principal, inclut les diapositives dans l'ordre.
 - `cours/theme.typ` : mise en page et fonctions communes (`slide`, `section`, `boxed`, `fig`).
 - `cours/diapositives/` : une diapositive par fichier, numérotées.
-- `cours/figures/` : images générées par `travaux_diriges/generer_figures.py`.
+- `cours/figures/` : images du cours (générées avec l'ancien environnement, à régénérer).
 
 Compiler : `typst compile cours/cours.typ`
 
-## Travaux dirigés (1 h 30)
+## Travaux dirigés
 
-- `travaux_diriges/ant_grid.py` : l'environnement AntGrid (source unique).
-- `travaux_diriges/dqn_correction.py` : DQN corrigé en script (`python dqn_correction.py --level 1`).
-- `travaux_diriges/a_distribuer/` : **à donner aux élèves** (notebook à trous + `ant_grid.py`).
-- `travaux_diriges/correction/` : notebook corrigé + `ant_grid.py`.
-- `travaux_diriges/animations/` : GIF (agent aléatoire par niveau, DQN entraîné).
+- `travaux_diriges/travaux_diriges.ipynb` : le notebook à donner aux élèves.
+- `travaux_diriges_correction/travaux_diriges_correction.ipynb` : la correction.
 
-Régénérer, depuis `travaux_diriges/`, avec l'environnement conda `Maxalaar_Reinforcement_Learning` :
+La première cellule fonctionne en local (elle utilise `../code`) et sur Google Colab (elle clone le dépôt GitHub, dont l'adresse est dans `REPOSITORY_URL`).
 
-- `python generer_notebooks.py` : les deux notebooks (et copie `ant_grid.py` dans les deux dossiers) ;
-- `python generer_figures.py` : figures du cours et animations (entraîne un DQN, environ 1 à 2 min).
+Lancer en local : ouvrir le notebook dans PyCharm avec l'interpréteur conda `Maxalaar_Reinforcement_Learning` (le dossier de travail doit être celui du notebook, ce qui est le cas par défaut).
 
-Après toute modification de `ant_grid.py`, relancer `generer_notebooks.py` pour mettre à jour les copies.
+Lien Google Colab à donner aux élèves :
+https://colab.research.google.com/github/Maxalaar/Deep_Reinforcement_Learning_Course/blob/main/travaux_diriges/travaux_diriges.ipynb
