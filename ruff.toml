@@ -1,0 +1,5 @@
+# Code style for the course (format with: ruff format)
+line-length = 88
+
+[format]
+quote-style = "double"

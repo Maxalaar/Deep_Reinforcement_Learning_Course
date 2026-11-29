@@ -1,18 +1,20 @@
 """Statistics of a policy over many episodes."""
+
 import numpy
 
 from .episode import make_episode
 
 
-def evaluate_policy(environment, policy, number_of_episodes=1000):
+def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=True):
     """Play `number_of_episodes` episodes and return their statistics as a dictionary.
+    By default the policy is deterministic: it does not explore.
 
     Each episode ends in one of three ways: all the food is eaten (success), the blue
     ant dies, or the time limit is reached.
     """
     lengths, total_rewards, food, successes, deaths = [], [], [], [], []
     for _ in range(number_of_episodes):
-        episode = make_episode(environment, policy)
+        episode = make_episode(environment, policy, deterministic=deterministic)
         lengths.append(len(episode))
         total_rewards.append(episode.total_reward())
         food.append(episode.information["score"])
@@ -38,12 +40,17 @@ def print_statistics(statistics):
     """Print the scalar statistics returned by evaluate_policy."""
     for name, value in statistics.items():
         if numpy.ndim(value) == 0:
-            print(f"{name:36s} {value:10.3f}" if isinstance(value, float) else f"{name:36s} {value:10d}")
+            print(
+                f"{name:36s} {value:10.3f}"
+                if isinstance(value, float)
+                else f"{name:36s} {value:10d}",
+            )
 
 
 def plot_statistics(statistics, title=None):
     """Histograms of the number of steps and of the total reward of the episodes."""
     import matplotlib.pyplot as plt
+
     figure, axes = plt.subplots(1, 2, figsize=(10, 3.5))
     axes[0].hist(statistics["lengths"], bins=25)
     axes[0].set_xlabel("number of steps")

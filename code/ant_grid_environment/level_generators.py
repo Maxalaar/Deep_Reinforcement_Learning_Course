@@ -12,9 +12,18 @@ To write a new generator, inherit from LevelGenerator and implement generate:
 
     environment = AntGridEnvironment(MyGenerator(...))
 """
+
 from abc import ABC, abstractmethod
 
-from .environment import BLUE_ANT, DEFAULT_PARAMETERS, DIRECTIONS, EMPTY, FOOD, WALL, Level
+from .environment import (
+    BLUE_ANT,
+    DEFAULT_PARAMETERS,
+    DIRECTIONS,
+    EMPTY,
+    FOOD,
+    WALL,
+    Level,
+)
 
 
 class LevelGenerator(ABC):
@@ -48,7 +57,11 @@ class EmptyGenerator(LevelGenerator):
 
     def generate(self, random_generator):
         rows = [[EMPTY] * self.size_x for _ in range(self.size_y)]
-        cells = random_generator.choice(self.size_x * self.size_y, 1 + self.number_of_food, replace=False)
+        cells = random_generator.choice(
+            self.size_x * self.size_y,
+            1 + self.number_of_food,
+            replace=False,
+        )
         rows[cells[0] // self.size_x][cells[0] % self.size_x] = BLUE_ANT
         for cell in cells[1:]:
             rows[cell // self.size_x][cell % self.size_x] = FOOD
@@ -56,28 +69,42 @@ class EmptyGenerator(LevelGenerator):
 
 
 class PillarsGenerator(LevelGenerator):
-    """Grid of size_x columns and size_y rows with `number_of_pillars` pillars (wall cells),
-    the blue ant and the food, all placed on different random cells. The pillars never cut
-    the grid in two: every free cell stays reachable."""
+    """Grid of size_x columns and size_y rows, with pillars (wall cells), the blue ant
+    and the food, all placed on different random cells.
 
-    def __init__(self, size_x, size_y, number_of_pillars=4, number_of_food=1, **parameters):
+    The pillars never cut the grid in two: every free cell stays reachable.
+    """
+
+    def __init__(
+        self,
+        size_x,
+        size_y,
+        number_of_pillars=4,
+        number_of_food=1,
+        **parameters,
+    ):
         super().__init__(**parameters)
         if size_x * size_y < number_of_pillars + 1 + number_of_food:
-            raise ValueError("the grid is too small for the pillars, the blue ant and the food")
+            raise ValueError(
+                "the grid is too small for the pillars, the blue ant and the food",
+            )
         self.size_x, self.size_y = size_x, size_y
         self.number_of_pillars = number_of_pillars
         self.number_of_food = number_of_food
 
     def generate(self, random_generator):
         while True:
-            cells = random_generator.choice(self.size_x * self.size_y,
-                                            self.number_of_pillars + 1 + self.number_of_food, replace=False)
+            cells = random_generator.choice(
+                self.size_x * self.size_y,
+                self.number_of_pillars + 1 + self.number_of_food,
+                replace=False,
+            )
             rows = [[EMPTY] * self.size_x for _ in range(self.size_y)]
-            for cell in cells[:self.number_of_pillars]:
+            for cell in cells[: self.number_of_pillars]:
                 rows[cell // self.size_x][cell % self.size_x] = WALL
             if all_free_cells_connected(rows):
                 break
-        blue_ant_cell, *food_cells = cells[self.number_of_pillars:]
+        blue_ant_cell, *food_cells = cells[self.number_of_pillars :]
         rows[blue_ant_cell // self.size_x][blue_ant_cell % self.size_x] = BLUE_ANT
         for cell in food_cells:
             rows[cell // self.size_x][cell % self.size_x] = FOOD
@@ -86,7 +113,12 @@ class PillarsGenerator(LevelGenerator):
 
 def all_free_cells_connected(rows):
     """True if every non-wall cell can be reached from every other one."""
-    free = {(r, c) for r, row in enumerate(rows) for c, symbol in enumerate(row) if symbol != WALL}
+    free = {
+        (r, c)
+        for r, row in enumerate(rows)
+        for c, symbol in enumerate(row)
+        if symbol != WALL
+    }
     if not free:
         return False
     start = next(iter(free))

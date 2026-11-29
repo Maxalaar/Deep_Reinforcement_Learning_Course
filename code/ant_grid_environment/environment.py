@@ -32,7 +32,16 @@ import gymnasium
 import numpy
 
 UP, DOWN, LEFT, RIGHT, ATTACK_UP, ATTACK_DOWN, ATTACK_LEFT, ATTACK_RIGHT = range(8)
-ACTION_NAMES = ["up", "down", "left", "right", "attack up", "attack down", "attack left", "attack right"]
+ACTION_NAMES = [
+    "up",
+    "down",
+    "left",
+    "right",
+    "attack up",
+    "attack down",
+    "attack left",
+    "attack right",
+]
 DIRECTIONS = {UP: (-1, 0), DOWN: (1, 0), LEFT: (0, -1), RIGHT: (0, 1)}
 MOVES = DIRECTIONS
 ATTACKS = {ATTACK_UP: UP, ATTACK_DOWN: DOWN, ATTACK_LEFT: LEFT, ATTACK_RIGHT: RIGHT}
@@ -44,9 +53,9 @@ WALL, EMPTY, BLUE_ANT, FOOD, RED_ANT = "#", ".", "B", "F", "R"
 
 # Level parameters, with their default value.
 DEFAULT_PARAMETERS = {
-    "max_steps": 100,          # maximum length of an episode
-    "detection_radius": 4,     # distance at which a red ant starts chasing the blue ant
-    "red_ant_speed": 0.75,     # probability that a red ant moves at each step
+    "max_steps": 100,  # maximum length of an episode
+    "detection_radius": 4,  # distance at which a red ant starts chasing the blue ant
+    "red_ant_speed": 0.75,  # probability that a red ant moves at each step
     "food_reward": 1.0,
     "death_penalty": 1.0,
 }
@@ -56,6 +65,7 @@ DEFAULT_PARAMETERS = {
 @dataclass
 class Level:
     """A level: the grid (list of rows of symbols) and its parameters."""
+
     rows: list
     parameters: dict
 
@@ -67,20 +77,36 @@ def check_rows(rows, source="level"):
         raise ValueError(f"{source}: all grid rows must have the same length")
     number_of_blue_ants = sum(row.count(BLUE_ANT) for row in rows)
     if number_of_blue_ants != 1:
-        raise ValueError(f"{source}: exactly one blue ant B is required (found {number_of_blue_ants})")
+        raise ValueError(
+            f"{source}: exactly one blue ant B is required "
+            f"(found {number_of_blue_ants})",
+        )
 
 
 # =================================================================== environment
 class AntGridEnvironment(gymnasium.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 6}
 
-    def __init__(self, level, vision_size=7, stacked_observations=3, render_mode=None, **parameter_overrides):
-        """level: a level generator (called at every reset with a numpy random generator,
-        returns a Level), or a fixed Level.
-        vision_size: side of the square seen by the blue ant (odd, the ant is at its centre).
-        stacked_observations: number of last views stacked in the observation."""
+    def __init__(
+        self,
+        level,
+        vision_size=7,
+        stacked_observations=3,
+        render_mode=None,
+        **parameter_overrides,
+    ):
+        """Create the environment.
+
+        level: a level generator (called at every reset with a numpy random
+            generator, it returns a Level), or a fixed Level.
+        vision_size: side of the square seen by the blue ant (odd, so that the ant is
+            at its centre).
+        stacked_observations: number of last views stacked in the observation.
+        """
         if vision_size % 2 == 0:
-            raise ValueError("vision_size must be odd so that the blue ant is at the centre")
+            raise ValueError(
+                "vision_size must be odd so that the blue ant is at the centre",
+            )
         self.vision_size = vision_size
         self.stacked_observations = stacked_observations
         self.render_mode = render_mode
@@ -94,7 +120,11 @@ class AntGridEnvironment(gymnasium.Env):
         self._use_level(first_level)
         self.action_space = gymnasium.spaces.Discrete(len(ACTION_NAMES))
         self.observation_space = gymnasium.spaces.Box(
-            OUTSIDE_CODE, RED_ANT_CODE, (stacked_observations, vision_size, vision_size), numpy.int8)
+            OUTSIDE_CODE,
+            RED_ANT_CODE,
+            (stacked_observations, vision_size, vision_size),
+            numpy.int8,
+        )
         self.views = deque(maxlen=stacked_observations)
 
     def _use_level(self, level):
@@ -102,10 +132,17 @@ class AntGridEnvironment(gymnasium.Env):
         self.level = level
         self.parameters = {**level.parameters, **self.parameter_overrides}
         self.height, self.width = len(level.rows), len(level.rows[0])
-        self.walls = numpy.array([[symbol == WALL for symbol in row] for row in level.rows])
+        self.walls = numpy.array(
+            [[symbol == WALL for symbol in row] for row in level.rows],
+        )
 
         def cells(symbol):
-            return [(r, c) for r, row in enumerate(level.rows) for c, s in enumerate(row) if s == symbol]
+            return [
+                (r, c)
+                for r, row in enumerate(level.rows)
+                for c, s in enumerate(row)
+                if s == symbol
+            ]
 
         self.blue_start = cells(BLUE_ANT)[0]
         self.food_start = cells(FOOD)
@@ -114,7 +151,11 @@ class AntGridEnvironment(gymnasium.Env):
     # ---------------------------------------------------------------- helpers
     def _inside_and_free(self, position):
         row, column = position
-        return 0 <= row < self.height and 0 <= column < self.width and not self.walls[row, column]
+        return (
+            0 <= row < self.height
+            and 0 <= column < self.width
+            and not self.walls[row, column]
+        )
 
     @staticmethod
     def _distance(a, b):
@@ -135,7 +176,10 @@ class AntGridEnvironment(gymnasium.Env):
             self._use_level(self.level_generator(self.np_random))
         self.blue_position = self.blue_start
         self.food = list(self.food_start)
-        self.red_ants = [dict(position=p, heading=int(self.np_random.integers(4))) for p in self.red_start]
+        self.red_ants = [
+            dict(position=p, heading=int(self.np_random.integers(4)))
+            for p in self.red_start
+        ]
         self.blue_heading = DOWN
         self.time_step = 0
         self.score = 0
@@ -198,10 +242,15 @@ class AntGridEnvironment(gymnasium.Env):
             candidates = []
             for heading in DIRECTIONS:
                 position = self._neighbour(red["position"], heading)
-                if allowed(position) and self._distance(position, self.blue_position) < distance:
+                if (
+                    allowed(position)
+                    and self._distance(position, self.blue_position) < distance
+                ):
                     candidates.append((heading, position))
             if candidates:
-                red["heading"], red["position"] = candidates[self.np_random.integers(len(candidates))]
+                red["heading"], red["position"] = candidates[
+                    self.np_random.integers(len(candidates))
+                ]
                 return
         # patrol: keep heading, turn sometimes or when blocked
         if self.np_random.random() < 0.15:
@@ -214,7 +263,10 @@ class AntGridEnvironment(gymnasium.Env):
             red["heading"] = int(self.np_random.integers(4))
 
     def vision_window(self):
-        """(top, left) grid coordinates of the square seen by the blue ant (may lie outside the grid)."""
+        """(top, left) grid coordinates of the square seen by the blue ant.
+
+        The square may lie partly outside the grid.
+        """
         radius = self.vision_size // 2
         return self.blue_position[0] - radius, self.blue_position[1] - radius
 
@@ -226,7 +278,11 @@ class AntGridEnvironment(gymnasium.Env):
             codes[position] = FOOD_CODE
         for red in self.red_ants:
             codes[red["position"]] = RED_ANT_CODE
-        view = numpy.full((self.vision_size, self.vision_size), OUTSIDE_CODE, numpy.int8)
+        view = numpy.full(
+            (self.vision_size, self.vision_size),
+            OUTSIDE_CODE,
+            numpy.int8,
+        )
         top, left = self.vision_window()
         for row in range(self.vision_size):
             for column in range(self.vision_size):
@@ -239,7 +295,12 @@ class AntGridEnvironment(gymnasium.Env):
         return numpy.stack(self.views)
 
     def _information(self):
-        return dict(score=self.score, step=self.time_step, dead=self.dead, food_left=len(self.food))
+        return dict(
+            score=self.score,
+            step=self.time_step,
+            dead=self.dead,
+            food_left=len(self.food),
+        )
 
     # -------------------------------------------------------------- rendering
     def render(self, cell_size=48):
@@ -269,8 +330,10 @@ VISION_COLOR = numpy.array([60, 120, 230])
 
 
 def _disk(image, center_row, center_column, radius, color):
-    rows, columns = numpy.ogrid[:image.shape[0], :image.shape[1]]
-    image[(rows - center_row) ** 2 + (columns - center_column) ** 2 <= radius * radius] = color
+    rows, columns = numpy.ogrid[: image.shape[0], : image.shape[1]]
+    image[
+        (rows - center_row) ** 2 + (columns - center_column) ** 2 <= radius * radius
+    ] = color
 
 
 def _draw_ant(image, top, left, cell_size, heading, color):
@@ -283,32 +346,61 @@ def _draw_ant(image, top, left, cell_size, heading, color):
     for offset in (-1, 0, 1):  # legs
         for side in (-1, 1):
             for t in numpy.linspace(0, 1, 8):
-                _disk(image,
-                      center_row + offset * (6 + 3 * t) * scale * forward_row + side * t * 14 * scale * side_row,
-                      center_column + offset * (6 + 3 * t) * scale * forward_column + side * t * 14 * scale * side_column,
-                      1.3 * scale, leg_color)
-    _disk(image, center_row - 11 * scale * forward_row, center_column - 11 * scale * forward_column, 8 * scale, color)
+                _disk(
+                    image,
+                    center_row
+                    + offset * (6 + 3 * t) * scale * forward_row
+                    + side * t * 14 * scale * side_row,
+                    center_column
+                    + offset * (6 + 3 * t) * scale * forward_column
+                    + side * t * 14 * scale * side_column,
+                    1.3 * scale,
+                    leg_color,
+                )
+    _disk(
+        image,
+        center_row - 11 * scale * forward_row,
+        center_column - 11 * scale * forward_column,
+        8 * scale,
+        color,
+    )
     _disk(image, center_row, center_column, 5.5 * scale, color)
-    _disk(image, center_row + 10 * scale * forward_row, center_column + 10 * scale * forward_column, 5 * scale, color)
+    _disk(
+        image,
+        center_row + 10 * scale * forward_row,
+        center_column + 10 * scale * forward_column,
+        5 * scale,
+        color,
+    )
     for side in (-1, 1):  # antennae
         for t in numpy.linspace(0, 1, 6):
-            _disk(image,
-                  center_row + (14 + 6 * t) * scale * forward_row + side * 5 * t * scale * side_row,
-                  center_column + (14 + 6 * t) * scale * forward_column + side * 5 * t * scale * side_column,
-                  1.1 * scale, leg_color)
+            _disk(
+                image,
+                center_row
+                + (14 + 6 * t) * scale * forward_row
+                + side * 5 * t * scale * side_row,
+                center_column
+                + (14 + 6 * t) * scale * forward_column
+                + side * 5 * t * scale * side_column,
+                1.1 * scale,
+                leg_color,
+            )
 
 
 def render_image(environment, cell_size=48):
-    """RGB image of the current state, with the field of view of the blue ant in blue."""
-    image = numpy.zeros((environment.height * cell_size, environment.width * cell_size, 3), numpy.uint8)
+    """RGB image of the current state, with the field of view of the blue ant."""
+    image = numpy.zeros(
+        (environment.height * cell_size, environment.width * cell_size, 3),
+        numpy.uint8,
+    )
     for row in range(environment.height):
         for column in range(environment.width):
             top, left = row * cell_size, column * cell_size
-            tile = image[top:top + cell_size, left:left + cell_size]
+            tile = image[top : top + cell_size, left : left + cell_size]
             if environment.walls[row, column]:
                 tile[:] = WALL_COLOR
-                tile[cell_size // 2 - 2:cell_size // 2 + 2, :] = WALL_JOINT
-                tile[:, cell_size // 2 - 2:cell_size // 2 + 2] = WALL_JOINT
+                tile[cell_size // 2 - 2 : cell_size // 2 + 2, :] = WALL_JOINT
+                tile[:, cell_size // 2 - 2 : cell_size // 2 + 2] = WALL_JOINT
             else:
                 tile[:] = SAND if (row + column) % 2 == 0 else SAND_DARK
     # field of view of the blue ant: blue tint and blue border
@@ -330,16 +422,43 @@ def render_image(environment, cell_size=48):
 
     for row, column in environment.food:
         for row_offset, column_offset in [(-6, -5), (4, -7), (-3, 7), (7, 5)]:
-            _disk(image, row * cell_size + cell_size / 2 + row_offset * cell_size / 48,
-                  column * cell_size + cell_size / 2 + column_offset * cell_size / 48, 5 * cell_size / 48, FOOD_COLOR)
+            _disk(
+                image,
+                row * cell_size + cell_size / 2 + row_offset * cell_size / 48,
+                column * cell_size + cell_size / 2 + column_offset * cell_size / 48,
+                5 * cell_size / 48,
+                FOOD_COLOR,
+            )
     row, column = environment.blue_position
-    _draw_ant(image, row * cell_size, column * cell_size, cell_size, environment.blue_heading, BLUE_COLOR)
+    _draw_ant(
+        image,
+        row * cell_size,
+        column * cell_size,
+        cell_size,
+        environment.blue_heading,
+        BLUE_COLOR,
+    )
     for red in environment.red_ants:
         red_row, red_column = red["position"]
-        _draw_ant(image, red_row * cell_size, red_column * cell_size, cell_size, red["heading"], RED_COLOR)
+        _draw_ant(
+            image,
+            red_row * cell_size,
+            red_column * cell_size,
+            cell_size,
+            red["heading"],
+            RED_COLOR,
+        )
     if environment.last_attack is not None:  # yellow mark on the attacked cell
         attack_row, attack_column = environment.last_attack
-        if 0 <= attack_row < environment.height and 0 <= attack_column < environment.width:
-            _disk(image, attack_row * cell_size + cell_size / 2, attack_column * cell_size + cell_size / 2,
-                  9 * cell_size / 48, ATTACK_COLOR)
+        if (
+            0 <= attack_row < environment.height
+            and 0 <= attack_column < environment.width
+        ):
+            _disk(
+                image,
+                attack_row * cell_size + cell_size / 2,
+                attack_column * cell_size + cell_size / 2,
+                9 * cell_size / 48,
+                ATTACK_COLOR,
+            )
     return image

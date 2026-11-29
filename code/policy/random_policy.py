@@ -1,4 +1,5 @@
 """Random policy: the minimal baseline, learns nothing."""
+
 from .abstract_policy import AbstractPolicy
 
 
@@ -9,5 +10,6 @@ class RandomPolicy(AbstractPolicy):
         super().__init__(action_space)
         self.action_space.seed(seed)
 
-    def act(self, observation):
+    def act(self, observation, deterministic=False):
+        # a random policy is random by definition: `deterministic` has no effect
         return int(self.action_space.sample())
