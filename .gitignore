@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.pt
+.ipynb_checkpoints/
+code/videos/
+cours/cours.pdf
