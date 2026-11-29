@@ -1,3 +1,4 @@
 """Utilities shared by the scripts and the notebooks."""
-from .episode import Episode, make_episode, save_video
+from .annotations import annotate_returns, annotate_rewards, annotate_steps
+from .episode import Episode, make_episode, make_episodes, save_video
 from .evaluation import evaluate_policy, plot_statistics, print_statistics

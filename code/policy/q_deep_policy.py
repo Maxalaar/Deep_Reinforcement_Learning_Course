@@ -9,32 +9,28 @@ from .abstract_policy import AbstractPolicy
 class QNetwork(nn.Module):
     """Observation of integer codes -> one value per action.
 
-    The observation has shape (height, width), or (frames, height, width) with frame
-    stacking. Each code is turned into a one-hot vector (one channel per possible code)
-    before the convolutions, since codes are categories, not quantities.
+    Each code of the observation is turned into a one-hot vector (codes are categories,
+    not quantities), everything is flattened, then goes through a small fully connected
+    network with `hidden_sizes` neurons per hidden layer.
     """
 
-    def __init__(self, observation_shape, lowest_code, highest_code, number_of_actions):
+    def __init__(self, observation_shape, lowest_code, highest_code, number_of_actions, hidden_sizes=(32, 32)):
         super().__init__()
         self.lowest_code = lowest_code
         self.number_of_codes = highest_code - lowest_code + 1
-        frames = 1 if len(observation_shape) == 2 else observation_shape[0]
-        height, width = observation_shape[-2:]
-        self.layers = nn.Sequential(
-            nn.Conv2d(frames * self.number_of_codes, 32, 3, padding=1), nn.ReLU(),
-            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(),
-            nn.Flatten(),
-            nn.Linear(64 * height * width, 256), nn.ReLU(),
-            nn.Linear(256, number_of_actions),
-        )
+        size = self.number_of_codes
+        for dimension in observation_shape:
+            size *= dimension
+        layers = []
+        for hidden_size in hidden_sizes:
+            layers += [nn.Linear(size, hidden_size), nn.ReLU()]
+            size = hidden_size
+        layers.append(nn.Linear(size, number_of_actions))
+        self.layers = nn.Sequential(*layers)
 
     def forward(self, observation):
-        if observation.dim() == 3:  # (batch, height, width) -> (batch, 1, height, width)
-            observation = observation.unsqueeze(1)
-        batch, frames, height, width = observation.shape
         one_hot = nn.functional.one_hot(observation.long() - self.lowest_code, self.number_of_codes)
-        one_hot = one_hot.permute(0, 1, 4, 2, 3).reshape(batch, frames * self.number_of_codes, height, width)
-        return self.layers(one_hot.float())
+        return self.layers(one_hot.flatten(start_dim=1).float())
 
 
 class QDeepPolicy(AbstractPolicy):
@@ -46,18 +42,18 @@ class QDeepPolicy(AbstractPolicy):
     last episode and forget everything else.
     """
 
-    def __init__(self, observation_space, action_space, learning_rate=5e-4, epsilon=0.1,
-                 gradient_steps=16, batch_size=64, memory_size=20_000, device=None, seed=None):
+    def __init__(self, observation_space, action_space, hidden_sizes=(32, 32), learning_rate=1e-3, epsilon=0.1,
+                 gradient_steps=16, batch_size=64, memory_size=20_000, device="cpu", seed=None):
         super().__init__(action_space)
         if seed is not None:
             torch.manual_seed(seed)
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = device  # a small network is faster on the CPU than on a GPU
         self.epsilon = epsilon
         self.gradient_steps = gradient_steps
         self.batch_size = batch_size
         self.random_generator = numpy.random.default_rng(seed)
         self.network = QNetwork(observation_space.shape, int(observation_space.low.min()),
-                                int(observation_space.high.max()), action_space.n).to(self.device)
+                                int(observation_space.high.max()), action_space.n, hidden_sizes).to(self.device)
         self.optimizer = torch.optim.Adam(self.network.parameters(), lr=learning_rate)
         self.memory_size = memory_size
         self.memory_observations = numpy.zeros((memory_size, *observation_space.shape), observation_space.dtype)

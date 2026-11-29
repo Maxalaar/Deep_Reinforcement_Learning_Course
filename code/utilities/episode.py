@@ -4,6 +4,8 @@ from pathlib import Path
 
 import numpy
 
+from .annotations import annotate_steps
+
 
 @dataclass
 class Episode:
@@ -37,16 +39,18 @@ class Episode:
         return returns
 
 
-def make_episode(environment, policy, seed=None, video_path=None, frames_per_second=6, gamma=None, annotate=False):
+def make_episode(environment, policy, seed=None, gamma=None, video_path=None, annotate=annotate_steps,
+                 frames_per_second=6, record=False):
     """Play one episode of `policy` in `environment` and return it as an Episode.
 
-    If `video_path` is given (.mp4 or .gif), the episode is also rendered and saved as a video.
-    If `gamma` is given, episode.returns holds the discounted return g_t of every step, so that
-    episode.observations, episode.actions and episode.returns give the triplets (o_t, a_t, g_t).
-    If `annotate` is true, every frame of the video shows the step, the action, the reward
-    and (when gamma is given) the return.
+    gamma: if given, episode.returns holds the discounted return g_t of every step, so that
+        episode.observations, episode.actions and episode.returns give the triplets (o_t, a_t, g_t).
+    video_path: if given (.mp4 or .gif), the episode is rendered and saved as a video.
+    annotate: function (episode, t) -> lines of text written below frame t of the video
+        (see annotations.py); None for no caption.
+    record: keep the rendered frames in episode.frames even without a video (used by make_episodes).
     """
-    record = video_path is not None
+    record = record or video_path is not None
     observation, information = environment.reset(seed=seed)
     episode = Episode()
     if record:
@@ -66,41 +70,54 @@ def make_episode(environment, policy, seed=None, video_path=None, frames_per_sec
     episode.terminated = terminated
     if gamma is not None:
         episode.returns = episode.compute_returns(gamma)
-    if record:
-        frames = annotate_frames(episode, environment) if annotate else episode.frames
-        save_video(frames, video_path, frames_per_second)
+    if video_path is not None:
+        captions = [annotate(episode, t) if annotate else [] for t in range(len(episode.frames))]
+        save_video(add_captions(episode.frames, captions), video_path, frames_per_second)
     return episode
 
 
-def annotate_frames(episode, environment):
-    """Frames with a caption below each image: frame 0 is the start, frame t follows action t."""
+def make_episodes(environment, policy, number_of_episodes, gamma=None, video_path=None, annotate=annotate_steps,
+                  frames_per_second=6):
+    """Play `number_of_episodes` episodes with make_episode and return them as a list.
+
+    If `video_path` is given, all the episodes are put one after the other in a single video;
+    every frame shows "episode k / N" followed by the lines of `annotate(episode, t)`.
+    """
+    record = video_path is not None
+    episodes = [make_episode(environment, policy, gamma=gamma, record=record) for _ in range(number_of_episodes)]
+    if record:
+        frames, captions = [], []
+        for index, episode in enumerate(episodes, 1):
+            for t, frame in enumerate(episode.frames):
+                frames.append(frame)
+                captions.append([f"episode {index} / {number_of_episodes}"] + (annotate(episode, t) if annotate else []))
+        save_video(add_captions(frames, captions), video_path, frames_per_second)
+    return episodes
+
+
+def add_captions(frames, captions):
+    """Write each list of lines below its frame. All images get the same caption height."""
     from PIL import Image, ImageDraw, ImageFont
-    action_names = getattr(environment.unwrapped, "action_names", None)
-    if action_names is None:
-        from ant_grid_environment import ACTION_NAMES as action_names
-    width = episode.frames[0].shape[1]
+    number_of_lines = max((len(lines) for lines in captions), default=0)
+    if number_of_lines == 0:
+        return frames
+    width = frames[0].shape[1]
     font_size = max(11, min(16, width // 18))
     try:
         font = ImageFont.load_default(size=font_size)
     except TypeError:  # old Pillow: fixed-size default font
         font = ImageFont.load_default()
-    caption_height = 2 * font_size + 14
-    annotated = []
-    for t, frame in enumerate(episode.frames):
-        if t == 0:
-            lines = ["step 0: start", ""]
-        else:
-            lines = [f"step {t}: {action_names[episode.actions[t - 1]]}",
-                     f"reward {episode.rewards[t - 1]:+.2f}"]
-            if episode.returns is not None:
-                lines[1] += f"   return {episode.returns[t - 1]:.3f}"
+    caption_height = number_of_lines * (font_size + 3) + 10
+    caption_height += -(frames[0].shape[0] + caption_height) % 8  # video codecs want sizes divisible by 8
+    captioned = []
+    for frame, lines in zip(frames, captions):
         image = Image.new("RGB", (width, frame.shape[0] + caption_height), (255, 255, 255))
         image.paste(Image.fromarray(frame), (0, 0))
         draw = ImageDraw.Draw(image)
         for index, line in enumerate(lines):
             draw.text((6, frame.shape[0] + 5 + index * (font_size + 3)), line, fill=(30, 30, 30), font=font)
-        annotated.append(numpy.asarray(image))
-    return annotated
+        captioned.append(numpy.asarray(image))
+    return captioned
 
 
 def save_video(frames, path, frames_per_second=6):
