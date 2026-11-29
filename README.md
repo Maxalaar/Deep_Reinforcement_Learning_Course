@@ -1,5 +1,9 @@
 # Cours d'apprentissage par renforcement profond
 
+**Travaux dirigés : cliquer ici pour ouvrir le notebook dans Google Colab**
+
+[![Ouvrir dans Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Maxalaar/Deep_Reinforcement_Learning_Course/blob/main/travaux_diriges/travaux_diriges.ipynb)
+
 ## Code (`code/`, en anglais)
 
 - `ant_grid_environment/` : l'environnement (`environment.py`), les générateurs de niveaux (`level_generators.py`) et les niveaux (`levels/*.txt`).
