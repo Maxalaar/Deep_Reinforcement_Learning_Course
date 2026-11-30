@@ -19,13 +19,14 @@ reset. A level is a grid of symbols:
     F  food
     R  red ant
 
-Observation: the last `stacked_observations` views (3 by default) of the blue ant,
-stacked, shape (3, 7, 7). A view is the square of vision_size x vision_size cells
-centred on the blue ant, with one integer code per cell:
+Observation: the view of the blue ant, shape (1, 7, 7): the square of
+vision_size x vision_size cells centred on the blue ant, with one integer code per
+cell:
     -1 outside the grid | 0 empty | 1 food | 2 wall | 3 red ant
     4 empty cell already visited by the blue ant (its pheromone trail)
 The observation does not depend on the size of the grid, so a policy trained on one
-grid size can be used on another. Stacking several views shows where the red ants go.
+grid size can be used on another. With stacked_observations=k (1 by default), the
+observation stacks the last k views, shape (k, 7, 7), which shows how things move.
 
 Pheromone trail: like real ants, the blue ant marks every cell it walks on during an
 episode (code 4 when the cell is empty). This trail is a memory written in the
@@ -102,7 +103,7 @@ class AntGridEnvironment(gymnasium.Env):
         self,
         level,
         vision_size=7,
-        stacked_observations=3,
+        stacked_observations=1,
         pheromone=True,
         render_mode=None,
         **parameter_overrides,
