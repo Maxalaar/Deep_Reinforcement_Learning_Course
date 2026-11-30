@@ -4,14 +4,14 @@ Only travaux_diriges_correction.ipynb is maintained by hand. This script writes
 travaux_diriges_student.ipynb from it:
     - in code cells, every block between the two marker lines
 
-          # >>> solution
+          # >>> solution: what the students must write
           ...
           # <<< solution
 
-      is replaced by a TODO line and `raise NotImplementedError`, with the same
-      indentation;
+      is replaced by "# TODO: what the students must write" and
+      `raise NotImplementedError`, with the same indentation;
     - cells whose metadata contain the tag "correction" are removed (for example
-      the answers to questions);
+      explanations that would give the answer away);
     - all outputs are cleared;
     - " (correction)" is removed from the title.
 
@@ -28,19 +28,19 @@ CORRECTION = FOLDER / "travaux_diriges_correction.ipynb"
 STUDENT = FOLDER / "travaux_diriges_student.ipynb"
 
 SOLUTION_BLOCK = re.compile(
-    r"^(?P<indent>[ \t]*)# >>> solution[^\n]*\n.*?^[ \t]*# <<< solution[^\n]*\n?",
+    r"^(?P<indent>[ \t]*)# >>> solution:?(?P<instruction>[^\n]*)\n"
+    r".*?^[ \t]*# <<< solution[^\n]*\n?",
     flags=re.MULTILINE | re.DOTALL,
 )
 
 
 def hide_solutions(source):
-    """Replace every solution block by a TODO."""
+    """Replace every solution block by a TODO and raise NotImplementedError."""
 
     def replace(match):
         indent = match.group("indent")
-        return (
-            f"{indent}# TODO: complete this part\n{indent}raise NotImplementedError\n"
-        )
+        instruction = match.group("instruction").strip() or "complete this part"
+        return f"{indent}# TODO: {instruction}\n{indent}raise NotImplementedError\n"
 
     return SOLUTION_BLOCK.sub(replace, source)
 
@@ -65,10 +65,12 @@ def main():
         json.dumps(notebook, indent=1, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    number_of_holes = sum(
-        "".join(cell["source"]).count("# TODO: complete this part") for cell in cells
+    number_of_parts = sum(
+        "".join(cell["source"]).count("raise NotImplementedError")
+        for cell in cells
+        if cell["cell_type"] == "code"
     )
-    print(f"{STUDENT.name} written: {len(cells)} cells, {number_of_holes} parts to do")
+    print(f"{STUDENT.name} written: {len(cells)} cells, {number_of_parts} parts to do")
 
 
 if __name__ == "__main__":
