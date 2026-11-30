@@ -44,7 +44,7 @@ class Episode:
 def make_episode(
     environment,
     policy,
-    deterministic=False,
+    explore=True,
     seed=None,
     gamma=None,
     video_path=None,
@@ -54,7 +54,7 @@ def make_episode(
 ):
     """Play one episode of `policy` in `environment` and return it as an Episode.
 
-    deterministic: passed to policy.act (True: no exploration).
+    explore: passed to policy.act (False: no exploration).
     gamma: if given, episode.returns holds the discounted return g_t of every step,
         so that episode.observations, episode.actions and episode.returns give the
         triplets (o_t, a_t, g_t).
@@ -71,7 +71,7 @@ def make_episode(
         episode.frames.append(environment.render())
     finished = False
     while not finished:
-        action = policy.act(observation, deterministic=deterministic)
+        action = policy.act(observation, explore=explore)
         next_observation, reward, terminated, truncated, information = environment.step(
             action,
         )
@@ -102,7 +102,7 @@ def make_episodes(
     environment,
     policy,
     number_of_episodes,
-    deterministic=False,
+    explore=True,
     gamma=None,
     video_path=None,
     annotate=annotate_steps,
@@ -126,7 +126,7 @@ def make_episodes(
         episode = make_episode(
             environment,
             policy,
-            deterministic=deterministic,
+            explore=explore,
             gamma=gamma,
             record=record,
         )

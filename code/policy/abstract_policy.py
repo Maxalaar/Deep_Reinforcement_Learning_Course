@@ -8,11 +8,11 @@ from pathlib import Path
 class AbstractPolicy(ABC):
     """A policy maps an observation to an action, and can learn from experience.
 
-    act(observation, deterministic=False) -> action
+    act(observation, explore=True) -> action
         Choose an action.
-        - deterministic=False (during training): learning policies explore with
+        - explore=True (during training): learning policies explore with
           epsilon-greedy; with probability `epsilon`, the action is drawn at random.
-        - deterministic=True (to evaluate or watch a policy): they never explore and
+        - explore=False (to evaluate or watch a policy): they never explore and
           always choose one of the actions they consider best.
 
     learn(observations, actions, returns)
@@ -32,7 +32,7 @@ class AbstractPolicy(ABC):
         self.action_space = action_space
 
     @abstractmethod
-    def act(self, observation, deterministic=False): ...
+    def act(self, observation, explore=True): ...
 
     def learn(self, observations, actions, returns):
         """By default, a policy learns nothing."""

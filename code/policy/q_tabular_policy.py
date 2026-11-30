@@ -41,9 +41,9 @@ class QTabularPolicy(AbstractPolicy):
             )
         return self.table[key]
 
-    def act(self, observation, deterministic=False):
-        # exploration (only when not deterministic)
-        if not deterministic and self.random_generator.random() < self.epsilon:
+    def act(self, observation, explore=True):
+        # exploration (only when exploring)
+        if explore and self.random_generator.random() < self.epsilon:
             return int(self.random_generator.integers(self.action_space.n))
         # exploitation: one of the best actions
         # (ties, for example before training, are broken at random)

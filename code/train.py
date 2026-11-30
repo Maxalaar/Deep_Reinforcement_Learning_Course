@@ -80,7 +80,7 @@ def main():
             )
 
     evaluation = [
-        make_episode(environment, policy, deterministic=True, seed=100_000 + i)
+        make_episode(environment, policy, explore=False, seed=100_000 + i)
         for i in range(20)
     ]
     print(
@@ -93,7 +93,7 @@ def main():
     make_episode(
         environment,
         policy,
-        deterministic=True,
+        explore=False,
         seed=100_000,
         video_path=video_path,
     )

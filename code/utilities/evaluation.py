@@ -5,9 +5,9 @@ import numpy
 from .episode import make_episode
 
 
-def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=True):
+def evaluate_policy(environment, policy, number_of_episodes=1000, explore=False):
     """Play `number_of_episodes` episodes and return their statistics as a dictionary.
-    By default the policy is deterministic: it does not explore.
+    By default the policy does not explore.
 
     Each episode ends in one of three ways: all the food is eaten (success), the blue
     ant dies, or the time limit is reached. For a tabular policy, the statistics also
@@ -18,7 +18,7 @@ def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=
     table_size = len(table) if table is not None else None
     lengths, total_rewards, food, successes, deaths = [], [], [], [], []
     for _ in range(number_of_episodes):
-        episode = make_episode(environment, policy, deterministic=deterministic)
+        episode = make_episode(environment, policy, explore=explore)
         lengths.append(len(episode))
         total_rewards.append(episode.total_reward())
         food.append(episode.information["score"])

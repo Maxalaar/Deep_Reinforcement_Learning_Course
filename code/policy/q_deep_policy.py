@@ -100,9 +100,9 @@ class QDeepPolicy(AbstractPolicy):
             )
             return self.network(observation[None])[0].cpu().numpy()
 
-    def act(self, observation, deterministic=False):
-        # exploration (only when not deterministic)
-        if not deterministic and self.random_generator.random() < self.epsilon:
+    def act(self, observation, explore=True):
+        # exploration (only when exploring)
+        if explore and self.random_generator.random() < self.epsilon:
             return int(self.random_generator.integers(self.action_space.n))
         # exploitation: the action of highest value
         return int(self.values(observation).argmax())

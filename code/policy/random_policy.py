@@ -10,6 +10,6 @@ class RandomPolicy(AbstractPolicy):
         super().__init__(action_space)
         self.action_space.seed(seed)
 
-    def act(self, observation, deterministic=False):
-        # a random policy is random by definition: `deterministic` has no effect
+    def act(self, observation, explore=True):
+        # a random policy is random by definition: `explore` has no effect
         return int(self.action_space.sample())
