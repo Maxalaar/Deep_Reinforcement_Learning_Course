@@ -333,12 +333,13 @@ class AntGridEnvironment(gymnasium.Env):
         }
 
     # -------------------------------------------------------------- rendering
-    def render(self, cell_size=None):
+    def render(self, cell_size=None, show_vision=True):
         """RGB image of the current state. By default, the cells are smaller on large
-        grids, so that the image is at most about 500 pixels wide."""
+        grids, so that the image is at most about 500 pixels wide. show_vision draws
+        the field of view of the blue ant."""
         if cell_size is None:
             cell_size = max(16, min(48, 500 // max(self.height, self.width)))
-        return render_image(self, cell_size)
+        return render_image(self, cell_size, show_vision)
 
     def render_text(self):
         """Current grid with the level symbols."""
@@ -428,7 +429,7 @@ def _draw_ant(image, top, left, cell_size, heading, color):
             )
 
 
-def render_image(environment, cell_size=48):
+def render_image(environment, cell_size=48, show_vision=True):
     """RGB image of the current state, with the field of view of the blue ant."""
     image = numpy.zeros(
         (environment.height * cell_size, environment.width * cell_size, 3),
@@ -446,23 +447,25 @@ def render_image(environment, cell_size=48):
                 tile[:] = SAND if (row + column) % 2 == 0 else SAND_DARK
             if environment.pheromone and (row, column) in environment.visited:
                 tile[:] = (0.5 * tile + 0.5 * TRAIL_COLOR).astype(numpy.uint8)
-    # field of view of the blue ant: blue tint and blue border
-    vision_color = VISION_COLOR
-    top, left = environment.vision_window()
-    pixel_top, pixel_left = max(top, 0) * cell_size, max(left, 0) * cell_size
-    pixel_bottom = min(top + environment.vision_size, environment.height) * cell_size
-    pixel_right = min(left + environment.vision_size, environment.width) * cell_size
-    window = image[pixel_top:pixel_bottom, pixel_left:pixel_right]
-    window[:] = (0.75 * window + 0.25 * vision_color).astype(numpy.uint8)
-    border = max(2, cell_size // 16)
-    if top >= 0:
-        window[:border] = vision_color
-    if top + environment.vision_size <= environment.height:
-        window[-border:] = vision_color
-    if left >= 0:
-        window[:, :border] = vision_color
-    if left + environment.vision_size <= environment.width:
-        window[:, -border:] = vision_color
+    if show_vision:  # field of view of the blue ant: blue tint and blue border
+        vision_color = VISION_COLOR
+        top, left = environment.vision_window()
+        pixel_top, pixel_left = max(top, 0) * cell_size, max(left, 0) * cell_size
+        pixel_bottom = (
+            min(top + environment.vision_size, environment.height) * cell_size
+        )
+        pixel_right = min(left + environment.vision_size, environment.width) * cell_size
+        window = image[pixel_top:pixel_bottom, pixel_left:pixel_right]
+        window[:] = (0.75 * window + 0.25 * vision_color).astype(numpy.uint8)
+        border = max(2, cell_size // 16)
+        if top >= 0:
+            window[:border] = vision_color
+        if top + environment.vision_size <= environment.height:
+            window[-border:] = vision_color
+        if left >= 0:
+            window[:, :border] = vision_color
+        if left + environment.vision_size <= environment.width:
+            window[:, -border:] = vision_color
 
     for row, column in environment.food:
         for row_offset, column_offset in [(-6, -5), (4, -7), (-3, 7), (7, 5)]:
