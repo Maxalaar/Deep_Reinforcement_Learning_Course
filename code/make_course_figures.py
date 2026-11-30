@@ -1,7 +1,8 @@
 """Generate the figures and GIFs of the course slides (written to ../cours/figures/).
 
 The policies and the train function are taken from the correction notebook, so that
-the slides show exactly what the tutorial does. Run from any folder (a few minutes):
+the slides show exactly what the tutorial does. All the GIFs have the same square
+size. Run from any folder (about 5 minutes):
 
     python code/make_course_figures.py
 """
@@ -15,7 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 CODE = Path(__file__).resolve().parent
 sys.path.insert(0, str(CODE))
@@ -27,13 +28,7 @@ from ant_grid_environment import (  # noqa: E402
     PillarsGenerator,
 )
 from ant_grid_environment.environment import DEFAULT_PARAMETERS, MOVES  # noqa: E402
-from utilities import (  # noqa: E402
-    annotate_returns,
-    evaluate_policy,
-    make_episode,
-    save_video,
-)
-from utilities.episode import add_captions  # noqa: E402
+from utilities import annotate_returns, evaluate_policy, make_episode, save_video  # noqa: E402
 
 FIGURES = CODE.parent / "cours" / "figures"
 CORRECTION = CODE / "travaux_diriges" / "travaux_diriges_correction.ipynb"
@@ -44,6 +39,7 @@ DEFINITIONS = (
     "def train(",
     "class QNetwork",
 )
+SIZE = 420  # side of every GIF frame, in pixels
 
 
 def load_notebook_definitions():
@@ -58,23 +54,42 @@ def load_notebook_definitions():
     return namespace
 
 
-def gif(environment, policy, name, number_of_episodes=2, explore=True, keep=None,
-        annotate=None, gamma=None):  # fmt: skip
-    """Save episodes of a policy as a GIF of the figures folder, without captions
-    unless an annotation function is given. keep selects the episodes to show."""
-    frames, kept = [], 0
-    while kept < number_of_episodes:
+def square(frame, lines=None):
+    """Resize a frame to SIZE x SIZE and write optional lines of text at its bottom."""
+    image = Image.fromarray(frame).resize((SIZE, SIZE), Image.NEAREST)
+    if lines:
+        font = ImageFont.load_default(size=17)
+        draw = ImageDraw.Draw(image, "RGBA")
+        height = 10 + 22 * len(lines)
+        draw.rectangle((0, SIZE - height, SIZE, SIZE), fill=(255, 255, 255, 215))
+        for index, line in enumerate(lines):
+            draw.text((10, SIZE - height + 5 + 22 * index), line, fill=(30, 30, 30),
+                      font=font)  # fmt: skip
+    return numpy.asarray(image.convert("RGB"))
+
+
+def gif(environment, policy, name, number_of_episodes=4, explore=False, keep=None,
+        annotate=None, gamma=None, maximum_attempts=300):  # fmt: skip
+    """Save episodes of a policy as a square GIF. keep selects the episodes to show
+    (if not enough are found, the other ones fill the GIF)."""
+    kept, others = [], []
+    for _ in range(maximum_attempts):
         episode = make_episode(environment, policy, explore=explore, gamma=gamma, record=True)
-        if keep is not None and not keep(episode):
-            continue
-        kept += 1
-        if annotate is None:
-            frames += episode.frames
-        else:
-            captions = [annotate(episode, t) for t in range(len(episode.frames))]
-            frames += add_captions(episode.frames, captions)
-        frames += [frames[-1]] * 4  # short pause at the end of each episode
+        (kept if keep is None or keep(episode) else others).append(episode)
+        if len(kept) == number_of_episodes:
+            break
+    episodes = (kept + others)[:number_of_episodes]
+    frames = []
+    for episode in episodes:
+        for t, frame in enumerate(episode.frames):
+            frames.append(square(frame, annotate(episode, t) if annotate else None))
+        frames += [frames[-1]] * 5  # short pause at the end of each episode
     save_video(frames, FIGURES / name)
+    print(f"   {name}: {len(kept)} episodes kept out of {len(kept) + len(others)}")
+
+
+def success(episode):
+    return episode.information["food_left"] == 0
 
 
 def main():
@@ -88,78 +103,71 @@ def main():
     def random_policy(environment):
         return RandomPolicy(environment.observation_space, environment.action_space)
 
-    # 1. Before and after learning, on the same 10 x 10 grids with pillars
+    def deep_policy(environment):
+        return QDeepPolicy(environment.observation_space, environment.action_space)
+
+    def curriculum(policy, stages):
+        for size, pillars, maximum_steps, iterations, epsilon_start in stages:
+            generator = ArenaGenerator(size, size, number_of_food=1,
+                                       number_of_pillars=pillars, max_steps=maximum_steps)  # fmt: skip
+            train(AntGridEnvironment(generator), policy, number_of_iterations=iterations,
+                  epsilon_start=epsilon_start, print_every=10_000)  # fmt: skip
+
+    # 1. Before and after learning, on 10 x 10 grids with pillars
     print("1. before / after")
     hook_environment = AntGridEnvironment(
         ArenaGenerator(10, 10, number_of_food=1, number_of_pillars=8, max_steps=60),
     )
-    trained = QDeepPolicy(hook_environment.observation_space, hook_environment.action_space)
-    for size, pillars, maximum_steps, iterations, epsilon_start in [
-        (5, 2, 50, 150, 1.0),
-        (10, 8, 80, 250, 0.3),
-    ]:
-        stage = ArenaGenerator(
-            size,
-            size,
-            number_of_food=1,
-            number_of_pillars=pillars,
-            max_steps=maximum_steps,
-        )
-        train(
-            AntGridEnvironment(stage),
-            trained,
-            number_of_iterations=iterations,
-            epsilon_start=epsilon_start,
-            print_every=10_000,
-        )
-    for seed, name, policy, explore in [
-        (11, "before_learning.gif", random_policy(hook_environment), True),
-        (11, "after_learning.gif", trained, False),
-    ]:
-        frames = []
-        for episode_seed in range(seed, seed + 3):  # the same three grids for both
-            episode = make_episode(
-                hook_environment,
-                policy,
-                seed=episode_seed,
-                explore=explore,
-                record=True,
-            )
-            frames += episode.frames + [episode.frames[-1]] * 4  # pause at the end
-        save_video(frames, FIGURES / name)
+    explorer = deep_policy(hook_environment)
+    curriculum(explorer, [(5, 2, 50, 150, 1.0), (10, 8, 80, 300, 0.3)])
+    gif(hook_environment, random_policy(hook_environment), "before_learning.gif", 4,
+        explore=True)  # fmt: skip
+    gif(hook_environment, explorer, "after_learning.gif", 6, keep=success)
 
-    # 2. The variations used in the tutorial (episodes of the random policy)
+    # 2. The variations, each played by a trained policy
     print("2. variations")
-    variations = {
-        "variation_empty.gif": EmptyGenerator(5, 5, max_steps=30),
-        "variation_pillars.gif": PillarsGenerator(5, 5, number_of_pillars=4, max_steps=30),
-        "variation_large.gif": ArenaGenerator(20, 20, number_of_food=1, max_steps=60),
-        "variation_red_ants.gif": ArenaGenerator(
-            7,
-            7,
-            number_of_food=2,
-            number_of_pillars=2,
-            number_of_red_ants=2,
-            max_steps=40,
-            red_ant_randomness=0.0,
-        ),
-    }
-    for name, generator in variations.items():
-        environment = AntGridEnvironment(generator)
-        gif(environment, random_policy(environment), name, number_of_episodes=1)
-
-    # 3. One episode, and the rewards and returns of an episode that finds the food
-    print("3. episode, rewards and returns")
     empty_environment = AntGridEnvironment(EmptyGenerator(5, 5, max_steps=50))
-    gif(empty_environment, random_policy(empty_environment), "episode.gif", 2)
+    empty_policy = deep_policy(empty_environment)
+    train(empty_environment, empty_policy, number_of_iterations=300, print_every=10_000)
+    gif(empty_environment, empty_policy, "variation_empty.gif", 6, keep=success)
+
+    pillars_environment = AntGridEnvironment(PillarsGenerator(5, 5, 4, max_steps=50))
+    deep = deep_policy(pillars_environment)
+    deep_history = train(pillars_environment, deep, number_of_iterations=500,
+                         print_every=10_000)  # fmt: skip
+    gif(pillars_environment, deep, "variation_pillars.gif", 6, keep=success)
+
+    large_environment = AntGridEnvironment(
+        ArenaGenerator(20, 20, number_of_food=3, number_of_pillars=20, max_steps=150),
+    )
+    gif(large_environment, explorer, "variation_large.gif", 2,
+        keep=lambda episode: episode.information["score"] >= 2)  # fmt: skip
+
+    red_ants_environment = AntGridEnvironment(
+        ArenaGenerator(7, 7, number_of_food=2, number_of_pillars=2, number_of_red_ants=2,
+                       max_steps=60, red_ant_randomness=0.3),  # fmt: skip
+    )
+    fighter = deep_policy(red_ants_environment)
+    curriculum(fighter, [(5, 2, 50, 150, 1.0)])
+    train(red_ants_environment, fighter, number_of_iterations=600, epsilon_start=0.5,
+          print_every=10_000)  # fmt: skip
+    gif(red_ants_environment, fighter, "variation_red_ants.gif", 5, keep=success)
+    gif(red_ants_environment, random_policy(red_ants_environment), "antgrid.gif", 4,
+        explore=True)  # fmt: skip
+
+    # 3. Episodes of the random policy, and the rewards and returns of an episode
+    print("3. episodes, rewards and returns")
+    gif(empty_environment, random_policy(empty_environment), "episode.gif", 3,
+        explore=True)  # fmt: skip
     gif(
         empty_environment,
         random_policy(empty_environment),
         "rewards_and_returns.gif",
-        1,
+        2,
+        explore=True,
         gamma=0.9,
         annotate=annotate_returns,
-        keep=lambda episode: episode.information["score"] > 0 and 8 <= len(episode) <= 20,
+        keep=lambda episode: success(episode) and 8 <= len(episode) <= 20,
     )
 
     # 4. What the blue ant sees
@@ -172,24 +180,17 @@ def main():
     policy.action_space.seed(2)
     for _ in range(10):
         observation, *_ = environment.step(policy.act(observation))
-    Image.fromarray(environment.render()).save(FIGURES / "observation_grid.png")
+    Image.fromarray(square(environment.render())).save(FIGURES / "observation_grid.png")
     view = observation[-1]
     names = {-1: "out", 0: "", 1: "food", 2: "wall", 3: "red", 4: "trail"}
-    colors = {
-        -1: "#bbbbbb",
-        0: "#f3e6cc",
-        1: "#8fcf7f",
-        2: "#7a5c45",
-        3: "#e07060",
-        4: "#a9c4f0",
-    }
+    colors = {-1: "#bbbbbb", 0: "#f3e6cc", 1: "#8fcf7f", 2: "#7a5c45", 3: "#e07060",
+              4: "#a9c4f0"}  # fmt: skip
     figure, axis = plt.subplots(figsize=(4.2, 4.2))
     for row in range(view.shape[0]):
         for column in range(view.shape[1]):
             code = int(view[row, column])
-            axis.add_patch(
-                plt.Rectangle((column, row), 1, 1, color=colors[code], ec="white", lw=2),
-            )
+            axis.add_patch(plt.Rectangle((column, row), 1, 1, color=colors[code],
+                                         ec="white", lw=2))  # fmt: skip
             axis.text(column + 0.5, row + 0.42, str(code), ha="center", va="center",
                       fontsize=13, weight="bold")  # fmt: skip
             axis.text(column + 0.5, row + 0.78, names[code], ha="center", va="center",
@@ -198,17 +199,12 @@ def main():
     axis.set_ylim(view.shape[0], 0)
     axis.set_aspect("equal")
     axis.axis("off")
-    figure.tight_layout()
+    figure.tight_layout(pad=0.1)
     figure.savefig(FIGURES / "observation_codes.png", dpi=200)
     plt.close(figure)
 
-    # 5. The values learned by a deep Q policy on an empty 5 x 5 grid
+    # 5. The values learned by the deep Q policy of the empty 5 x 5 grid
     print("5. value map")
-    empty_policy = QDeepPolicy(
-        empty_environment.observation_space,
-        empty_environment.action_space,
-    )
-    train(empty_environment, empty_policy, number_of_iterations=300, print_every=10_000)
     food = (0, 4)
     values = numpy.full((5, 5), numpy.nan)
     best = {}
@@ -238,34 +234,19 @@ def main():
     axis.set_xticks([])
     axis.set_yticks([])
     figure.colorbar(image, fraction=0.046, label=r"$\max_a \hat q(o, a)$")
-    figure.tight_layout()
+    figure.tight_layout(pad=0.1)
     figure.savefig(FIGURES / "value_map.png", dpi=200)
     plt.close(figure)
 
     # 6. Tabular against deep, with pillars
     print("6. tabular against deep")
-    pillars_environment = AntGridEnvironment(PillarsGenerator(5, 5, 4, max_steps=50))
     tabular = QTabularPolicy(
         pillars_environment.observation_space,
         pillars_environment.action_space,
     )
-    tabular_history = train(
-        pillars_environment,
-        tabular,
-        number_of_iterations=1500,
-        print_every=10_000,
-    )
-    deep = QDeepPolicy(
-        pillars_environment.observation_space,
-        pillars_environment.action_space,
-    )
-    deep_history = train(
-        pillars_environment,
-        deep,
-        number_of_iterations=500,
-        print_every=10_000,
-    )
-    figure, axis = plt.subplots(figsize=(6.5, 3.4))
+    tabular_history = train(pillars_environment, tabular, number_of_iterations=1500,
+                            print_every=10_000)  # fmt: skip
+    figure, axis = plt.subplots(figsize=(6.5, 3.6))
     for history, label, color in [
         (tabular_history, "Q tabulaire (1500 itérations)", "#c87828"),
         (deep_history, "Q profonde (500 itérations)", "#2858c8"),
@@ -273,17 +254,17 @@ def main():
         rewards = numpy.array(history["mean total reward"])
         window = 20
         smooth = numpy.convolve(rewards, numpy.ones(window) / window, "valid")
-        axis.plot(numpy.arange(window - 1, len(rewards)), smooth, color=color, lw=2,
+        axis.plot(numpy.arange(window - 1, len(rewards)), smooth, color=color, lw=2.5,
                   label=label)  # fmt: skip
     axis.set_xlabel("itération")
     axis.set_ylabel("récompense totale moyenne")
     axis.spines[["top", "right"]].set_visible(False)
     axis.legend(frameon=False)
-    figure.tight_layout()
+    figure.tight_layout(pad=0.2)
     figure.savefig(FIGURES / "learning_curves.png", dpi=200)
     plt.close(figure)
-    gif(pillars_environment, tabular, "pillars_tabular.gif", 3, explore=False)
-    gif(pillars_environment, deep, "pillars_deep.gif", 3, explore=False)
+    gif(pillars_environment, tabular, "pillars_tabular.gif", 4)
+    gif(pillars_environment, deep, "pillars_deep.gif", 6)
     for name, policy in [
         ("random", random_policy(pillars_environment)),
         ("tabular", tabular),

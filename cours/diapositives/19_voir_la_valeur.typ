@@ -3,7 +3,7 @@
 #slide[Voir la valeur dans AntGrid][
   #columns(
     widths: (1, 1),
-    media("value_map.png", height: "62vh"),
+    media("value_map.png", height: "60vh"),
     [
       Grille vide, nourriture en ★. Pour chaque case de la fourmi bleue :
       - *couleur* : $max_a #q (o, a)$, appris par un réseau de neurones ;

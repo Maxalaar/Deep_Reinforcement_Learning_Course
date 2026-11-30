@@ -11,6 +11,6 @@
       - *Champ de vision* (carré bleu) : la fourmi ne voit que les $7 times 7$ cases autour d'elle.
       - *Trace de phéromone* : elle voit les cases où elle est déjà passée.
     ],
-    media("variation_red_ants.gif"),
+    media("antgrid.gif", size: "56vh", caption: [Une fourmi bleue qui joue au hasard]),
   )
 ]

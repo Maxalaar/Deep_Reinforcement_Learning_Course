@@ -3,7 +3,7 @@
 #slide[Trois façons d'apprendre][
   #table(
     columns: 4,
-    [], [*Supervisé*], [*Non supervisé*], [*Par renforcement*],
+    table.header([], [Supervisé], [Non supervisé], [Par renforcement]),
     [*Données*], [exemples $(x, y)$ étiquetés], [$x$ seuls], [produites par l'agent en *agissant*],
     [*Signal*], [la bonne réponse], [aucun], [une *récompense*, souvent tardive],
     [*But*], [prédire $y$], [structurer $x$], [*maximiser la récompense cumulée*],
