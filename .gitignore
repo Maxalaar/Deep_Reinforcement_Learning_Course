@@ -4,7 +4,7 @@ __pycache__/
 .ipynb_checkpoints/
 code/videos/
 cours/cours.pdf
-travaux_diriges/videos/
-travaux_diriges_correction/videos/
+code/travaux_diriges/videos/
+code/travaux_diriges/policies/
 .conda/
 *.pkl
