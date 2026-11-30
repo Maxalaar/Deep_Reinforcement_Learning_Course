@@ -24,8 +24,8 @@ from ant_grid_environment import (
     PillarsGenerator,
     all_free_cells_connected,
 )
-from policy import AbstractPolicy, QDeepPolicy, QTabularPolicy, RandomPolicy
 from utilities import (
+    AbstractPolicy,
     Episode,
     ResultsTable,
     annotate_returns,
@@ -58,9 +58,6 @@ __all__ = [
     "LevelGenerator",
     "Markdown",
     "PillarsGenerator",
-    "QDeepPolicy",
-    "QTabularPolicy",
-    "RandomPolicy",
     "ResultsTable",
     "all_free_cells_connected",
     "annotate_returns",

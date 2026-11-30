@@ -51,8 +51,8 @@ class AbstractPolicy(ABC):
     def load(cls, path):
         """Read a policy written by save.
 
-        Called on a subclass (for example QDeepPolicy.load(path)), it also checks that
-        the file contains a policy of that class.
+        Called on a subclass (for example QDeepPolicy.load(path) in the notebook),
+        it also checks that the file contains a policy of that class.
         """
         with Path(path).open("rb") as file:
             policy = pickle.load(file)
