@@ -3,3 +3,6 @@ line-length = 88
 
 [format]
 quote-style = "double"
+
+[lint.isort]
+known-first-party = ["ant_grid_environment", "policy", "utilities", "course"]

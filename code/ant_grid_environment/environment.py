@@ -4,9 +4,11 @@ The agent controls the blue ant. Rules of one step:
     1. The blue ant acts: it moves one cell (up, down, left, right), or attacks the
        neighbouring cell in one direction, which kills the red ant standing there.
     2. If it is on a food cell, it eats it: reward +1.
-    3. The red ants move (they chase the blue ant when it is close).
-    4. If a red ant is on the same cell as the blue ant, the blue ant dies: reward -1,
-       end of the episode.
+    3. Each red ant moves one cell. With probability `red_ant_randomness` it moves in
+       a random direction, otherwise it takes a step along the shortest path to the
+       blue ant. Red ants cannot attack.
+    4. If a red ant is on the same cell as the blue ant, the blue ant is caught: it
+       dies, reward -1, end of the episode.
 The episode also ends when all the food has been eaten, or after max_steps steps.
 
 Levels are produced by level generators (see level_generators.py), called at every
@@ -54,10 +56,11 @@ WALL, EMPTY, BLUE_ANT, FOOD, RED_ANT = "#", ".", "B", "F", "R"
 # Level parameters, with their default value.
 DEFAULT_PARAMETERS = {
     "max_steps": 100,  # maximum length of an episode
-    "detection_radius": 4,  # distance at which a red ant starts chasing the blue ant
-    "red_ant_speed": 0.75,  # probability that a red ant moves at each step
-    "food_reward": 1.0,
-    "death_penalty": 1.0,
+    "food_reward": 1.0,  # reward for each food eaten
+    "death_penalty": 1.0,  # penalty when the blue ant is caught
+    # probability that a red ant moves at random instead of chasing the blue ant
+    # (1: always random, 0: always along the shortest path to the blue ant)
+    "red_ant_randomness": 1.0,
 }
 
 
@@ -102,6 +105,8 @@ class AntGridEnvironment(gymnasium.Env):
         vision_size: side of the square seen by the blue ant (odd, so that the ant is
             at its centre).
         stacked_observations: number of last views stacked in the observation.
+        parameter_overrides: level parameters that replace those of the levels
+            (for example red_ant_randomness=0.5).
         """
         if vision_size % 2 == 0:
             raise ValueError(
@@ -158,10 +163,6 @@ class AntGridEnvironment(gymnasium.Env):
         )
 
     @staticmethod
-    def _distance(a, b):
-        return abs(a[0] - b[0]) + abs(a[1] - b[1])
-
-    @staticmethod
     def _neighbour(position, direction):
         row_offset, column_offset = DIRECTIONS[direction]
         return position[0] + row_offset, position[1] + column_offset
@@ -175,12 +176,11 @@ class AntGridEnvironment(gymnasium.Env):
         if self.level_generator is not None:
             self._use_level(self.level_generator(self.np_random))
         self.blue_position = self.blue_start
+        self.blue_heading = DOWN
         self.food = list(self.food_start)
         self.red_ants = [
-            dict(position=p, heading=int(self.np_random.integers(4)))
-            for p in self.red_start
+            {"position": position, "heading": DOWN} for position in self.red_start
         ]
-        self.blue_heading = DOWN
         self.time_step = 0
         self.score = 0
         self.last_attack = None
@@ -217,11 +217,13 @@ class AntGridEnvironment(gymnasium.Env):
 
         # 3. red ants move (unless the blue ant just walked onto one of them)
         if self.blue_position not in self._red_ant_positions():
+            # shortest paths are only needed if some red ants may chase the blue ant
+            chasing = self.red_ants and self.parameters["red_ant_randomness"] < 1
+            distances = self._distances_to_blue_ant() if chasing else {}
             for red in self.red_ants:
-                if self.np_random.random() < self.parameters["red_ant_speed"]:
-                    self._move_red_ant(red)
+                self._move_red_ant(red, distances)
 
-        # 4. death if a red ant touches the blue ant
+        # 4. the blue ant is caught if a red ant is on its cell
         self.dead = self.blue_position in self._red_ant_positions()
         if self.dead:
             reward -= self.parameters["death_penalty"]
@@ -231,37 +233,47 @@ class AntGridEnvironment(gymnasium.Env):
         self.views.append(self._view())
         return self._observation(), reward, terminated, truncated, self._information()
 
-    def _move_red_ant(self, red):
+    # ---------------------------------------------------------------- red ants
+    def _distances_to_blue_ant(self):
+        """Number of steps from every free cell to the blue ant, around the walls
+        (breadth-first search starting from the blue ant)."""
+        distances = {self.blue_position: 0}
+        to_visit = deque([self.blue_position])
+        while to_visit:
+            position = to_visit.popleft()
+            for direction in DIRECTIONS:
+                neighbour = self._neighbour(position, direction)
+                if self._inside_and_free(neighbour) and neighbour not in distances:
+                    distances[neighbour] = distances[position] + 1
+                    to_visit.append(neighbour)
+        return distances
+
+    def _move_red_ant(self, red, distances):
         others = {other["position"] for other in self.red_ants if other is not red}
+        possible = [
+            direction
+            for direction in DIRECTIONS
+            if self._inside_and_free(self._neighbour(red["position"], direction))
+            and self._neighbour(red["position"], direction) not in others
+        ]
+        if not possible:
+            return
+        if self.np_random.random() < self.parameters["red_ant_randomness"]:
+            # random move
+            direction = possible[self.np_random.integers(len(possible))]
+        else:
+            # step along the shortest path: the neighbour closest to the blue ant
+            direction = min(
+                possible,
+                key=lambda d: distances.get(
+                    self._neighbour(red["position"], d),
+                    float("inf"),
+                ),
+            )
+        red["heading"] = direction
+        red["position"] = self._neighbour(red["position"], direction)
 
-        def allowed(position):
-            return self._inside_and_free(position) and position not in others
-
-        distance = self._distance(red["position"], self.blue_position)
-        if distance <= self.parameters["detection_radius"]:  # chase
-            candidates = []
-            for heading in DIRECTIONS:
-                position = self._neighbour(red["position"], heading)
-                if (
-                    allowed(position)
-                    and self._distance(position, self.blue_position) < distance
-                ):
-                    candidates.append((heading, position))
-            if candidates:
-                red["heading"], red["position"] = candidates[
-                    self.np_random.integers(len(candidates))
-                ]
-                return
-        # patrol: keep heading, turn sometimes or when blocked
-        if self.np_random.random() < 0.15:
-            red["heading"] = int(self.np_random.integers(4))
-        for _ in range(8):
-            position = self._neighbour(red["position"], red["heading"])
-            if allowed(position):
-                red["position"] = position
-                return
-            red["heading"] = int(self.np_random.integers(4))
-
+    # ------------------------------------------------------------ observations
     def vision_window(self):
         """(top, left) grid coordinates of the square seen by the blue ant.
 
@@ -295,12 +307,12 @@ class AntGridEnvironment(gymnasium.Env):
         return numpy.stack(self.views)
 
     def _information(self):
-        return dict(
-            score=self.score,
-            step=self.time_step,
-            dead=self.dead,
-            food_left=len(self.food),
-        )
+        return {
+            "score": self.score,
+            "step": self.time_step,
+            "dead": self.dead,
+            "food_left": len(self.food),
+        }
 
     # -------------------------------------------------------------- rendering
     def render(self, cell_size=48):
@@ -404,21 +416,23 @@ def render_image(environment, cell_size=48):
             else:
                 tile[:] = SAND if (row + column) % 2 == 0 else SAND_DARK
     # field of view of the blue ant: blue tint and blue border
+    # field of view of the blue ant
+    vision_color = VISION_COLOR
     top, left = environment.vision_window()
     pixel_top, pixel_left = max(top, 0) * cell_size, max(left, 0) * cell_size
     pixel_bottom = min(top + environment.vision_size, environment.height) * cell_size
     pixel_right = min(left + environment.vision_size, environment.width) * cell_size
     window = image[pixel_top:pixel_bottom, pixel_left:pixel_right]
-    window[:] = (0.75 * window + 0.25 * VISION_COLOR).astype(numpy.uint8)
+    window[:] = (0.75 * window + 0.25 * vision_color).astype(numpy.uint8)
     border = max(2, cell_size // 16)
     if top >= 0:
-        window[:border] = VISION_COLOR
+        window[:border] = vision_color
     if top + environment.vision_size <= environment.height:
-        window[-border:] = VISION_COLOR
+        window[-border:] = vision_color
     if left >= 0:
-        window[:, :border] = VISION_COLOR
+        window[:, :border] = vision_color
     if left + environment.vision_size <= environment.width:
-        window[:, -border:] = VISION_COLOR
+        window[:, -border:] = vision_color
 
     for row, column in environment.food:
         for row_offset, column_offset in [(-6, -5), (4, -7), (-3, 7), (7, 5)]:

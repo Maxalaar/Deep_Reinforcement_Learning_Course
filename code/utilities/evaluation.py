@@ -10,8 +10,12 @@ def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=
     By default the policy is deterministic: it does not explore.
 
     Each episode ends in one of three ways: all the food is eaten (success), the blue
-    ant dies, or the time limit is reached.
+    ant dies, or the time limit is reached. For a tabular policy, the statistics also
+    give the size of its table and the number of observations met for the first time
+    during the evaluation (never seen in training).
     """
+    table = getattr(policy, "table", None)
+    table_size = len(table) if table is not None else None
     lengths, total_rewards, food, successes, deaths = [], [], [], [], []
     for _ in range(number_of_episodes):
         episode = make_episode(environment, policy, deterministic=deterministic)
@@ -21,7 +25,7 @@ def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=
         successes.append(episode.information["food_left"] == 0)
         deaths.append(episode.information["dead"])
     lengths, total_rewards = numpy.array(lengths), numpy.array(total_rewards)
-    return {
+    statistics = {
         "episodes": number_of_episodes,
         "mean steps": lengths.mean(),
         "standard deviation of steps": lengths.std(),
@@ -34,6 +38,10 @@ def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=
         "lengths": lengths,
         "total rewards": total_rewards,
     }
+    if table is not None:
+        statistics["observations in the table"] = table_size
+        statistics["observations never seen"] = len(table) - table_size
+    return statistics
 
 
 def print_statistics(statistics):

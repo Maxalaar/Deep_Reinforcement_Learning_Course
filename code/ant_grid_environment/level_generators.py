@@ -21,6 +21,7 @@ from .environment import (
     DIRECTIONS,
     EMPTY,
     FOOD,
+    RED_ANT,
     WALL,
     Level,
 )
@@ -131,3 +132,73 @@ def all_free_cells_connected(rows):
                 seen.add(neighbour)
                 to_visit.append(neighbour)
     return len(seen) == len(free)
+
+
+class ArenaGenerator(LevelGenerator):
+    """Grid of size_x columns and size_y rows with, at random: pillars (wall cells),
+    the blue ant, food and red ants.
+
+    The pillars never cut the grid in two, and the red ants start at least
+    `minimum_red_distance` cells away from the blue ant.
+    """
+
+    def __init__(
+        self,
+        size_x,
+        size_y,
+        number_of_food=1,
+        number_of_pillars=0,
+        number_of_red_ants=0,
+        minimum_red_distance=3,
+        **parameters,
+    ):
+        super().__init__(**parameters)
+        self.size_x, self.size_y = size_x, size_y
+        self.number_of_food = number_of_food
+        self.number_of_pillars = number_of_pillars
+        self.number_of_red_ants = number_of_red_ants
+        self.minimum_red_distance = minimum_red_distance
+
+    def generate(self, random_generator):
+        while True:  # draw until the constraints are met
+            # all the cells of the grid, in a random order: (row, column)
+            cells = [
+                (int(cell) // self.size_x, int(cell) % self.size_x)
+                for cell in random_generator.permutation(self.size_x * self.size_y)
+            ]
+            rows = [[EMPTY] * self.size_x for _ in range(self.size_y)]
+
+            # 1. pillars, which must not cut the grid in two
+            pillars, free = (
+                cells[: self.number_of_pillars],
+                cells[self.number_of_pillars :],
+            )
+            for row, column in pillars:
+                rows[row][column] = WALL
+            if not all_free_cells_connected(rows):
+                continue
+
+            # 2. the blue ant, then the red ants far enough from it
+            blue_ant, others = free[0], free[1:]
+            far = [
+                cell
+                for cell in others
+                if abs(cell[0] - blue_ant[0]) + abs(cell[1] - blue_ant[1])
+                >= self.minimum_red_distance
+            ]
+            if len(far) < self.number_of_red_ants:
+                continue
+            red_ants = far[: self.number_of_red_ants]
+
+            # 3. the food, on cells that are still empty
+            empty = [cell for cell in others if cell not in red_ants]
+            if len(empty) < self.number_of_food:
+                continue
+            food = empty[: self.number_of_food]
+
+            rows[blue_ant[0]][blue_ant[1]] = BLUE_ANT
+            for row, column in red_ants:
+                rows[row][column] = RED_ANT
+            for row, column in food:
+                rows[row][column] = FOOD
+            return Level(["".join(row) for row in rows], dict(self.parameters))

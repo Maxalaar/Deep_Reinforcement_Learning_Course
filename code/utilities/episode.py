@@ -107,24 +107,37 @@ def make_episodes(
     video_path=None,
     annotate=annotate_steps,
     frames_per_second=6,
+    keep=None,
+    maximum_attempts=10_000,
 ):
     """Play `number_of_episodes` episodes with make_episode and return them as a list.
 
     If `video_path` is given, all the episodes are put one after the other in a single
     video. Every frame shows "episode k / N", followed by the lines returned by
     `annotate(episode, t)`.
+
+    keep: optional function episode -> bool. Episodes for which it returns False are
+        discarded and replayed, until `number_of_episodes` episodes are kept (at most
+        `maximum_attempts` episodes are played).
     """
     record = video_path is not None
-    episodes = [
-        make_episode(
+    episodes = []
+    for _ in range(maximum_attempts):
+        episode = make_episode(
             environment,
             policy,
             deterministic=deterministic,
             gamma=gamma,
             record=record,
         )
-        for _ in range(number_of_episodes)
-    ]
+        if keep is None or keep(episode):
+            episodes.append(episode)
+        if len(episodes) == number_of_episodes:
+            break
+    else:
+        raise RuntimeError(
+            f"only {len(episodes)} episodes kept after {maximum_attempts} attempts",
+        )
     if record:
         frames, captions = [], []
         for index, episode in enumerate(episodes, 1):
