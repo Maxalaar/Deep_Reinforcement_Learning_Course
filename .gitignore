@@ -8,3 +8,4 @@ code/travaux_diriges/videos/
 code/travaux_diriges/policies/
 .conda/
 *.pkl
+.idea/
