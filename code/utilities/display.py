@@ -12,10 +12,9 @@ class ResultsTable:
     """
 
     COLUMNS = [
-        ("success rate", "success rate (all food eaten)", "{:.0%}"),
+        ("mean total reward", "mean total reward", "{:+.2f}"),
         ("caught", "death rate", "{:.0%}"),
         ("mean steps", "mean steps", "{:.1f}"),
-        ("mean total reward", "mean total reward", "{:+.2f}"),
         ("observations in the table", "observations in the table", "{}"),
         ("observations never seen in training", "observations never seen", "{}"),
     ]
@@ -31,11 +30,12 @@ class ResultsTable:
     def display(self):
         from IPython.display import Markdown, display
 
-        # only keep the columns that at least one row has
+        # only keep the columns that at least one row has ("caught": only if the blue
+        # ant was caught at least once, that is with red ants)
         columns = [
             column
             for column in self.COLUMNS
-            if any(column[1] in statistics for _, _, statistics in self.rows)
+            if any(statistics.get(column[1]) for _, _, statistics in self.rows)
         ]
         lines = [
             "| environment | policy | " + " | ".join(c[0] for c in columns) + " |",
@@ -80,7 +80,7 @@ def print_triplets(episode):
         )
     print(
         "\nLast observation (most recent view; "
-        "-1 outside, 0 empty, 1 food, 2 wall, 3 red ant):",
+        "-1 outside, 0 empty, 1 food, 2 wall, 3 red ant, 4 already visited):",
     )
     print(episode.observations[-1][-1])
 

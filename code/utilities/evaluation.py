@@ -45,14 +45,21 @@ def evaluate_policy(environment, policy, number_of_episodes=1000, deterministic=
 
 
 def print_statistics(statistics):
-    """Print the scalar statistics returned by evaluate_policy."""
-    for name, value in statistics.items():
-        if numpy.ndim(value) == 0:
-            print(
-                f"{name:36s} {value:10.3f}"
-                if isinstance(value, float)
-                else f"{name:36s} {value:10d}",
-            )
+    """Print the main statistics returned by evaluate_policy."""
+    names = [
+        "episodes",
+        "mean total reward",
+        "standard deviation of total reward",
+        "mean steps",
+        "standard deviation of steps",
+        "death rate",
+    ]
+    for name in names:
+        value = statistics[name]
+        if isinstance(value, int):
+            print(f"{name:36s} {value:10d}")
+        else:
+            print(f"{name:36s} {value:10.3f}")
 
 
 def plot_statistics(statistics, title=None):

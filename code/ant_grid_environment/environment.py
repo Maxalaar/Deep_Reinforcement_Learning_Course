@@ -23,8 +23,13 @@ Observation: the last `stacked_observations` views (3 by default) of the blue an
 stacked, shape (3, 7, 7). A view is the square of vision_size x vision_size cells
 centred on the blue ant, with one integer code per cell:
     -1 outside the grid | 0 empty | 1 food | 2 wall | 3 red ant
+    4 empty cell already visited by the blue ant (its pheromone trail)
 The observation does not depend on the size of the grid, so a policy trained on one
 grid size can be used on another. Stacking several views shows where the red ants go.
+
+Pheromone trail: like real ants, the blue ant marks every cell it walks on during an
+episode (code 4 when the cell is empty). This trail is a memory written in the
+environment: it shows which places the blue ant has already explored.
 """
 
 from collections import deque
@@ -49,7 +54,10 @@ MOVES = DIRECTIONS
 ATTACKS = {ATTACK_UP: UP, ATTACK_DOWN: DOWN, ATTACK_LEFT: LEFT, ATTACK_RIGHT: RIGHT}
 
 # Observation codes
-OUTSIDE_CODE, EMPTY_CODE, FOOD_CODE, WALL_CODE, RED_ANT_CODE = -1, 0, 1, 2, 3
+OUTSIDE_CODE, EMPTY_CODE, FOOD_CODE, WALL_CODE, RED_ANT_CODE, VISITED_CODE = range(
+    -1,
+    5,
+)
 
 WALL, EMPTY, BLUE_ANT, FOOD, RED_ANT = "#", ".", "B", "F", "R"
 
@@ -95,6 +103,7 @@ class AntGridEnvironment(gymnasium.Env):
         level,
         vision_size=7,
         stacked_observations=3,
+        pheromone=True,
         render_mode=None,
         **parameter_overrides,
     ):
@@ -105,6 +114,8 @@ class AntGridEnvironment(gymnasium.Env):
         vision_size: side of the square seen by the blue ant (odd, so that the ant is
             at its centre).
         stacked_observations: number of last views stacked in the observation.
+        pheromone: if True, the cells already visited by the blue ant are marked in
+            the observation (code 4).
         parameter_overrides: level parameters that replace those of the levels
             (for example red_ant_randomness=0.5).
         """
@@ -114,6 +125,7 @@ class AntGridEnvironment(gymnasium.Env):
             )
         self.vision_size = vision_size
         self.stacked_observations = stacked_observations
+        self.pheromone = pheromone
         self.render_mode = render_mode
         self.parameter_overrides = parameter_overrides
         if callable(level):
@@ -126,7 +138,7 @@ class AntGridEnvironment(gymnasium.Env):
         self.action_space = gymnasium.spaces.Discrete(len(ACTION_NAMES))
         self.observation_space = gymnasium.spaces.Box(
             OUTSIDE_CODE,
-            RED_ANT_CODE,
+            VISITED_CODE if pheromone else RED_ANT_CODE,
             (stacked_observations, vision_size, vision_size),
             numpy.int8,
         )
@@ -177,6 +189,7 @@ class AntGridEnvironment(gymnasium.Env):
             self._use_level(self.level_generator(self.np_random))
         self.blue_position = self.blue_start
         self.blue_heading = DOWN
+        self.visited = {self.blue_position}  # cells of the pheromone trail
         self.food = list(self.food_start)
         self.red_ants = [
             {"position": position, "heading": DOWN} for position in self.red_start
@@ -202,6 +215,7 @@ class AntGridEnvironment(gymnasium.Env):
             target = self._neighbour(self.blue_position, action)
             if self._inside_and_free(target):
                 self.blue_position = target
+                self.visited.add(target)
         else:  # attack: kill the red ant on the neighbouring cell in that direction
             direction = ATTACKS[action]
             self.blue_heading = direction
@@ -285,6 +299,9 @@ class AntGridEnvironment(gymnasium.Env):
     def _view(self):
         """Square of vision_size x vision_size codes centred on the blue ant."""
         codes = numpy.full((self.height, self.width), EMPTY_CODE, numpy.int8)
+        if self.pheromone:
+            for position in self.visited:
+                codes[position] = VISITED_CODE
         codes[self.walls] = WALL_CODE
         for position in self.food:
             codes[position] = FOOD_CODE
@@ -315,7 +332,11 @@ class AntGridEnvironment(gymnasium.Env):
         }
 
     # -------------------------------------------------------------- rendering
-    def render(self, cell_size=48):
+    def render(self, cell_size=None):
+        """RGB image of the current state. By default, the cells are smaller on large
+        grids, so that the image is at most about 500 pixels wide."""
+        if cell_size is None:
+            cell_size = max(16, min(48, 500 // max(self.height, self.width)))
         return render_image(self, cell_size)
 
     def render_text(self):
@@ -339,13 +360,20 @@ BLUE_COLOR = numpy.array([40, 90, 200])
 RED_COLOR = numpy.array([200, 50, 40])
 ATTACK_COLOR = numpy.array([255, 230, 60])
 VISION_COLOR = numpy.array([60, 120, 230])
+TRAIL_COLOR = numpy.array([150, 185, 240])
 
 
 def _disk(image, center_row, center_column, radius, color):
-    rows, columns = numpy.ogrid[: image.shape[0], : image.shape[1]]
-    image[
-        (rows - center_row) ** 2 + (columns - center_column) ** 2 <= radius * radius
-    ] = color
+    """Paint a disk, only computed in the small square around it (fast)."""
+    top = max(int(center_row - radius), 0)
+    bottom = min(int(center_row + radius) + 2, image.shape[0])
+    left = max(int(center_column - radius), 0)
+    right = min(int(center_column + radius) + 2, image.shape[1])
+    rows, columns = numpy.ogrid[top:bottom, left:right]
+    inside = (rows - center_row) ** 2 + (
+        columns - center_column
+    ) ** 2 <= radius * radius
+    image[top:bottom, left:right][inside] = color
 
 
 def _draw_ant(image, top, left, cell_size, heading, color):
@@ -415,8 +443,9 @@ def render_image(environment, cell_size=48):
                 tile[:, cell_size // 2 - 2 : cell_size // 2 + 2] = WALL_JOINT
             else:
                 tile[:] = SAND if (row + column) % 2 == 0 else SAND_DARK
+            if environment.pheromone and (row, column) in environment.visited:
+                tile[:] = (0.5 * tile + 0.5 * TRAIL_COLOR).astype(numpy.uint8)
     # field of view of the blue ant: blue tint and blue border
-    # field of view of the blue ant
     vision_color = VISION_COLOR
     top, left = environment.vision_window()
     pixel_top, pixel_left = max(top, 0) * cell_size, max(left, 0) * cell_size
